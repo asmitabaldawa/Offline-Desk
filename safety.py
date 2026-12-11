@@ -1,4 +1,3 @@
-"""Input validation, risk policy, and the append-only audit log."""
 from __future__ import annotations
 
 import json
@@ -38,13 +37,14 @@ _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 
 
 class SafetyError(Exception):
-    """A user-facing validation or policy failure."""
+    """Policy failure.
+    """
 
 
 def sanitize(text: str) -> str:
     if not isinstance(text, str):
         raise SafetyError("Please type a command.")
-    # Control characters become spaces so words on separate lines stay separate.
+    # Preserve word boundaries.
     printable = "".join(ch if ch.isprintable() else " " for ch in text)
     cleaned = " ".join(printable.split())
     if not cleaned:

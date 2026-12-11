@@ -1,4 +1,3 @@
-"""Character-level CNN intent classifier and regex slot extraction."""
 from __future__ import annotations
 
 import json
@@ -383,7 +382,7 @@ def train_and_save(
             metrics,
             [MODEL_PATH, LABELS_PATH],
         )
-    except Exception as exc:  # metrics logging must never block training
+    except Exception as exc:  # Keep training independent.
         print(f"MLflow logging skipped: {exc}")
     return metrics
 

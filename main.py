@@ -1,4 +1,3 @@
-"""First-run bootstrap: train the intent model if missing, then open the UI."""
 from __future__ import annotations
 
 import nlu

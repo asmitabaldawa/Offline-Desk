@@ -1,4 +1,3 @@
-"""Dear PyGui front end. Background work talks back through a queue."""
 from __future__ import annotations
 
 import queue
@@ -192,8 +191,8 @@ def _build_ui() -> None:
                 with dpg.group(horizontal=True):
                     dpg.add_input_text(
                         tag="command_input",
-                        hint="Type a command, e.g. open discord",
-                        width=760,
+                        hint="Type help for more info.",
+                        width=-1,
                         on_enter=True,
                         callback=_on_enter,
                     )

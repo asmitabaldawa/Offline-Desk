@@ -1,7 +1,9 @@
-"""Benchmark both models; optionally record the results in local MLflow."""
 from __future__ import annotations
 
 import argparse
+import json
+from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 import actions
 import nlu
@@ -73,6 +75,24 @@ def benchmark_expense(track: bool = True) -> dict[str, float]:
     return metrics
 
 
+def send_benchmark(
+    api_url: str, model: str, metrics: dict[str, float], params: dict
+) -> int:
+    request = Request(
+        f"{api_url.rstrip('/')}/api/benchmarks",
+        data=json.dumps(
+            {"model": model, "metrics": metrics, "params": params}
+        ).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            return json.loads(response.read())["id"]
+    except URLError as exc:
+        raise SystemExit(f"Benchmark API request failed: {exc}") from exc
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--epochs", type=int, default=8)
@@ -80,6 +100,10 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--min-intent-accuracy", type=float, default=0.0)
     parser.add_argument("--min-expense-accuracy", type=float, default=0.0)
+    parser.add_argument(
+        "--api-url",
+        help="submit benchmark results to a running benchmark API",
+    )
     parser.add_argument(
         "--no-tracking",
         action="store_true",
@@ -105,6 +129,28 @@ def main() -> None:
         print(f"MLflow tracking database: {tracking.TRACKING_DB}")
     else:
         print("MLflow tracking disabled (console only).")
+    if args.api_url:
+        for model, metrics, params in (
+            (
+                "intent-cnn",
+                intent,
+                {
+                    "samples": 60 * len(nlu.INTENT_TEMPLATES),
+                    "max_len": nlu.MAX_LEN,
+                    "seed": args.seed,
+                },
+            ),
+            (
+                "expense-logreg",
+                expense,
+                {
+                    "samples": sum(map(len, EXPENSE_TEST.values())),
+                    "categories": len(EXPENSE_TEST),
+                },
+            ),
+        ):
+            run_id = send_benchmark(args.api_url, model, metrics, params)
+            print(f"SQLite API stored {model} as run {run_id}.")
     if intent["accuracy"] < args.min_intent_accuracy:
         raise SystemExit(
             f"intent accuracy {intent['accuracy']:.3f} is below "

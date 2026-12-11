@@ -1,4 +1,3 @@
-"""Local MLflow tracking used by training and benchmark scripts."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -36,6 +35,6 @@ def log_run(
                 if Path(artifact).exists():
                     mlflow.log_artifact(str(artifact))
             return mlflow.active_run().info.run_id
-    except Exception as exc:  # tracking must never break training
+    except Exception as exc:  # Keep tracking optional.
         print(f"MLflow logging skipped: {exc}")
         return None

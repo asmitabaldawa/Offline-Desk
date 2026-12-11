@@ -1,4 +1,3 @@
-"""Routing and policy layer: classify, validate, preview, confirm, execute."""
 from __future__ import annotations
 
 from dataclasses import dataclass

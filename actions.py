@@ -1,4 +1,3 @@
-"""Reviewed actions. Nothing here runs shell strings or deletes user files."""
 from __future__ import annotations
 
 import json
