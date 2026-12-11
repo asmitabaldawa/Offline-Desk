@@ -74,7 +74,7 @@ at import time. A missing executable produces a user-facing error, not a crash.
 ### GitHub Actions
 
 `.github/workflows/ci.yml` runs on Python 3.12 for every push and pull
-request on Ubuntu, Windows, and macOS:
+request on Ubuntu:
 
 1. installs `requirements.txt`;
 2. trains/evaluates the CNN and the expense classifier through

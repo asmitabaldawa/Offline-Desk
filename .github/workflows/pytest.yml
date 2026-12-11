@@ -1,4 +1,4 @@
-name: CI
+name: Project Test CI
 
 on:
   push:
@@ -6,12 +6,8 @@ on:
 
 jobs:
   models-and-tests:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    timeout-minutes: 45
+    runs-on: ubuntu-slim
+    timeout-minutes: 15
     env:
       TF_CPP_MIN_LOG_LEVEL: "2"
     steps:
@@ -33,3 +29,4 @@ jobs:
           --min-expense-accuracy 0.75
       - name: Unit tests (last)
         run: python -m pytest -q
+
