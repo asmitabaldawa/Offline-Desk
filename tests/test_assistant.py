@@ -128,3 +128,14 @@ def test_list_intents_are_reported_for_tab_routing():
     todos = Assistant(FakeClassifier("list_todos")).handle("show todos")
     assert apps.intent == "list_apps"
     assert todos.intent == "list_todos"
+
+
+@pytest.mark.parametrize("command", ["exit", "bye", "goodbye", "  GOODBYE  "])
+def test_exit_commands_bypass_intent_classifier(command):
+    class NoClassifier:
+        def predict(self, text):
+            raise AssertionError("exit commands should not be classified")
+
+    response = Assistant(NoClassifier()).handle(command)
+    assert response.intent == "exit"
+    assert response.text == "Goodbye."

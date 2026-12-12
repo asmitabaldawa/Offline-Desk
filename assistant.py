@@ -30,6 +30,9 @@ class Assistant:
             audit("unknown", {}, "refused", str(exc))
             return Response(str(exc))
 
+        if clean.casefold() in {"exit", "bye", "goodbye"}:
+            return Response("Goodbye.", intent="exit")
+
         if self.pending is not None:
             message = "Confirm or cancel the pending action first."
             audit("unknown", {}, "refused", message)

@@ -19,10 +19,16 @@ _BUSY = False
 _CHAT: deque[str] = deque(maxlen=200)
 _PAGES = ("chat", "apps", "todos", "system", "activity")
 
-MUTED = (148, 163, 184, 255)
-ACCENT = (45, 212, 191, 255)
+BG = (40, 40, 40, 255)
+BG1 = (60, 56, 54, 255)
+BG2 = (80, 73, 69, 255)
+BG3 = (102, 92, 84, 255)
+FG = (235, 219, 178, 255)
+MUTED = (168, 153, 132, 255)
+ACCENT = (142, 192, 124, 255)
 _FONT = None
 _TITLE_FONT = None
+_CHECKBOX_THEME = None
 
 
 def _append(text: str) -> None:
@@ -77,6 +83,9 @@ def _poll() -> None:
             _drop_last_user_message()
             _nav(None, None, "todos")
             _refresh_todos()
+        elif response.intent == "exit":
+            _append("Assistant: " + response.text)
+            dpg.stop_dearpygui()
         else:
             _append("Assistant: " + response.text)
         if response.needs_confirm:
@@ -266,15 +275,22 @@ def _refresh_audit(sender=None, app_data=None) -> None:
 
 
 def _ribbon() -> None:
+    dpg.add_checkbox(
+        label="Safe mode",
+        tag="safe_mode_toggle",
+        default_value=True,
+        callback=_toggle_safe,
+    )
+    dpg.bind_item_theme("safe_mode_toggle", _CHECKBOX_THEME)
     for label, page in (
-        ("assistant", "chat"),
-        ("apps", "apps"),
-        ("todo", "todos"),
-        ("system", "system"),
-        ("activity", "activity"),
+        ("Home", "chat"),
+        ("Apps", "apps"),
+        ("Todo", "todos"),
+        ("System", "system"),
+        ("Activity", "activity"),
     ):
         dpg.add_button(label=label, callback=_nav, user_data=page)
-    dpg.add_button(label="exit", callback=_exit_app)
+    dpg.add_button(label="Exit", callback=_exit_app)
 
 
 def _chat_page(parent: str) -> None:
@@ -379,27 +395,35 @@ def _activity_page(parent: str) -> None:
 
 
 def _build_theme() -> None:
+    global _CHECKBOX_THEME
     with dpg.theme() as theme:
         with dpg.theme_component(dpg.mvAll):
-            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (15, 23, 42, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (20, 30, 49, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_Text, (226, 232, 240, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, BG)
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, BG)
+            dpg.add_theme_color(dpg.mvThemeCol_Text, FG)
             dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, MUTED)
-            dpg.add_theme_color(dpg.mvThemeCol_Border, (51, 65, 85, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (30, 41, 59, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, (45, 61, 81, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, (51, 75, 91, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_Button, (22, 78, 79, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (25, 105, 102, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (20, 130, 120, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Border, BG3)
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBg, BG1)
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, BG2)
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, BG3)
+            dpg.add_theme_color(dpg.mvThemeCol_Button, BG2)
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, BG3)
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, BG1)
             dpg.add_theme_color(dpg.mvThemeCol_CheckMark, ACCENT)
-            dpg.add_theme_color(dpg.mvThemeCol_Separator, (51, 65, 85, 255))
-            dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (20, 30, 49, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Separator, BG2)
+            dpg.add_theme_color(dpg.mvThemeCol_PopupBg, BG1)
+            dpg.add_theme_color(dpg.mvThemeCol_Header, BG2)
+            dpg.add_theme_color(dpg.mvThemeCol_HeaderHovered, BG3)
+            dpg.add_theme_color(dpg.mvThemeCol_HeaderActive, BG3)
             dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 7)
             dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 10)
             dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 7)
             dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 10, 8)
+            dpg.add_theme_style(dpg.mvStyleVar_FrameBorderSize, 1)
     dpg.bind_theme(theme)
+    with dpg.theme() as _CHECKBOX_THEME:
+        with dpg.theme_component(dpg.mvCheckbox):
+            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 2, 1)
 
 
 def _build_fonts() -> None:
@@ -420,15 +444,9 @@ def _build_fonts() -> None:
 
 def _build_ui() -> None:
     with dpg.window(tag="main_window", label="OfflineDesk", no_title_bar=True):
-        with dpg.group(horizontal=True):
-            dpg.add_text("OfflineDesk", tag="brand_text", color=ACCENT)
-            if _TITLE_FONT:
-                dpg.bind_item_font("brand_text", _TITLE_FONT)
-            dpg.add_checkbox(
-                label="Safe mode",
-                default_value=True,
-                callback=_toggle_safe,
-            )
+        dpg.add_text("OfflineDesk", tag="brand_text", color=ACCENT)
+        if _TITLE_FONT:
+            dpg.bind_item_font("brand_text", _TITLE_FONT)
         with dpg.group(horizontal=True):
             _ribbon()
         dpg.add_separator()
