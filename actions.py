@@ -15,7 +15,7 @@ from typing import Any
 from rapidfuzz import fuzz, process
 
 from nlu import INTENT_TEMPLATES
-from safety import RISK, SafetyError, parse_minutes
+from safety import RISK, SafetyError, parse_duration_seconds
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -534,20 +534,23 @@ def list_apps(slots: dict[str, Any] | None = None) -> str:
     return f"{len(names)} apps available to open:\n" + ", ".join(names)
 
 
-def _timer_done(minutes: int) -> None:
-    MESSAGES.append(f"Timer finished: {minutes} minute(s).")
+def _timer_done(duration: str) -> None:
+    MESSAGES.append(f"Timer finished: {duration}.")
 
 
 def set_timer(slots: dict[str, Any]) -> str:
-    minutes = parse_minutes(slots.get("minutes", ""))
+    value = slots.get("duration", slots.get("minutes", ""))
+    unit = str(slots.get("unit", "minutes") or "minutes")
+    seconds = parse_duration_seconds(value, unit)
+    duration = f"{value} {unit}"
     _TIMERS[:] = [timer for timer in _TIMERS if timer.is_alive()]
     if len(_TIMERS) >= MAX_TIMERS:
         raise SafetyError("Timer limit reached (5). Wait for one to finish.")
-    timer = threading.Timer(minutes * 60, _timer_done, args=(minutes,))
+    timer = threading.Timer(seconds, _timer_done, args=(duration,))
     timer.daemon = True
     timer.start()
     _TIMERS.append(timer)
-    return f"Timer set for {minutes} minute(s)."
+    return f"Timer set for {duration}."
 
 
 def drain_messages() -> list[str]:

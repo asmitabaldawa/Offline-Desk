@@ -34,7 +34,7 @@ def old_file(path):
 
 def test_medium_intent_previews_then_confirms(downloads):
     source = old_file(downloads / "report.pdf")
-    assistant = Assistant(FakeClassifier("organize_downloads"))
+    assistant = Assistant(FakeClassifier("organize_downloads"), safe_mode=False)
 
     response = assistant.handle("organize downloads")
 
@@ -58,6 +58,10 @@ def test_low_confidence_is_refused(downloads):
     assert assistant.pending is None
 
 
+def test_safe_mode_is_on_by_default():
+    assert Assistant(FakeClassifier("help")).safe_mode
+
+
 def test_safe_mode_blocks_medium_intents(downloads):
     source = old_file(downloads / "report.pdf")
     assistant = Assistant(FakeClassifier("organize_downloads"), safe_mode=True)
@@ -72,7 +76,7 @@ def test_safe_mode_blocks_medium_intents(downloads):
 
 def test_cancel_clears_pending(downloads):
     old_file(downloads / "report.pdf")
-    assistant = Assistant(FakeClassifier("organize_downloads"))
+    assistant = Assistant(FakeClassifier("organize_downloads"), safe_mode=False)
     assistant.handle("organize downloads")
 
     response = assistant.cancel()
@@ -97,7 +101,7 @@ def test_confirm_without_pending():
 def test_undo_requires_confirmation(downloads):
     source = old_file(downloads / "report.pdf")
     actions.organize_apply({})
-    assistant = Assistant(FakeClassifier("undo_organize"))
+    assistant = Assistant(FakeClassifier("undo_organize"), safe_mode=False)
 
     response = assistant.handle("undo organize")
 

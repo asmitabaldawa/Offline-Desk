@@ -91,12 +91,12 @@ INTENT_TEMPLATES = {
         "done with {item}",
     ],
     "set_timer": [
-        "timer for {minutes} minutes",
-        "set a timer for {minutes} minutes",
-        "remind me in {minutes} minutes",
-        "start timer {minutes} minutes",
-        "countdown {minutes} minutes",
-        "timer {minutes} min",
+        "timer for {duration} {unit}",
+        "set a timer for {duration} {unit}",
+        "remind me in {duration} {unit}",
+        "start timer {duration} {unit}",
+        "countdown {duration} {unit}",
+        "timer {duration} {unit}",
     ],
     "organize_downloads": [
         "organize downloads",
@@ -150,7 +150,8 @@ SLOT_VALUES = {
         "update the project plan",
         "clean the desk",
     ],
-    "minutes": ["1", "5", "10", "25", "40", "60", "90"],
+    "duration": ["0.5", "1", "5", "10", "25", "40", "60", "90"],
+    "unit": ["seconds", "minutes", "hours"],
 }
 
 SLOT_RULES = {
@@ -192,18 +193,15 @@ SLOT_RULES = {
     ],
     "set_timer": [
         re.compile(
-            r"^(?:set\s+)?(?:a\s+)?timer\s+(?:for\s+)?(?P<minutes>\d+)"
-            r"\s*(?:minutes?|mins?)?$",
+            r"^(?:(?:please\s+)?(?:set|start)\s+)?(?:a\s+)?timer\s+(?:for\s+)?"
+            r"(?P<duration>\d+(?:\.\d+)?)\s*"
+            r"(?P<unit>seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?$",
             re.IGNORECASE,
         ),
         re.compile(
-            r"^(?:start|set)\s+(?:a\s+)?timer\s+(?:for\s+)?(?P<minutes>\d+)"
-            r"\s*(?:minutes?|mins?)?$",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            r"^(?:remind\s+me|countdown)\s+(?:in\s+)?(?P<minutes>\d+)"
-            r"\s*(?:minutes?|mins?)$",
+            r"^(?:remind\s+me\s+in|countdown)\s+"
+            r"(?P<duration>\d+(?:\.\d+)?)\s*"
+            r"(?P<unit>seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?$",
             re.IGNORECASE,
         ),
     ],
@@ -270,6 +268,7 @@ def train_and_save(
     epochs: int = 12,
     per_intent: int = 200,
     seed: int = 7,
+    track: bool = True,
 ) -> dict[str, float]:
     import numpy as np
     from tensorflow import keras
@@ -320,23 +319,24 @@ def train_and_save(
         "val_loss": float(history.history["val_loss"][-1]),
     }
     METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
-    try:
-        import tracking
+    if track:
+        try:
+            import tracking
 
-        tracking.log_run(
-            "intent-cnn-training",
-            {
-                "epochs": epochs,
-                "per_intent": per_intent,
-                "samples": len(x),
-                "max_len": MAX_LEN,
-                "seed": seed,
-            },
-            metrics,
-            [MODEL_PATH, LABELS_PATH],
-        )
-    except Exception as exc:  # Keep training independent.
-        print(f"MLflow logging skipped: {exc}")
+            tracking.log_run(
+                "intent-cnn-training",
+                {
+                    "epochs": epochs,
+                    "per_intent": per_intent,
+                    "samples": len(x),
+                    "max_len": MAX_LEN,
+                    "seed": seed,
+                },
+                metrics,
+                [MODEL_PATH, LABELS_PATH],
+            )
+        except Exception as exc:
+            print(f"MLflow logging skipped: {exc}")
     return metrics
 
 

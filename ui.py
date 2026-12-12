@@ -1,36 +1,28 @@
 from __future__ import annotations
 
 import queue
+import os
+import sys
 import threading
 from collections import deque
-from typing import Any
+from pathlib import Path
 
 import dearpygui.dearpygui as dpg
 
 import actions
-import nlu
 from assistant import Response
 from safety import SafetyError, read_audit
 
 _ASSISTANT = None
 _QUEUE: queue.Queue[Response] = queue.Queue()
-_MODEL_QUEUE: queue.Queue[tuple[str, Any]] = queue.Queue()
 _BUSY = False
-_MODEL_BUSY = False
 _CHAT: deque[str] = deque(maxlen=200)
-_PAGES = ("chat", "apps", "todos", "model", "system", "activity")
-_PAGE_TITLES = {
-    "chat": "Assistant",
-    "apps": "Apps",
-    "todos": "Todo list",
-    "model": "Intent CNN",
-    "system": "System",
-    "activity": "Activity",
-}
+_PAGES = ("chat", "apps", "todos", "system", "activity")
 
-MUTED = (150, 158, 170, 255)
-ACCENT = (96, 176, 255, 255)
-GOOD = (120, 210, 150, 255)
+MUTED = (148, 163, 184, 255)
+ACCENT = (45, 212, 191, 255)
+_FONT = None
+_TITLE_FONT = None
 
 
 def _append(text: str) -> None:
@@ -44,10 +36,6 @@ def _drop_last_user_message() -> None:
     if _CHAT and _CHAT[-1].startswith("You: "):
         _CHAT.pop()
         dpg.set_value("chat_text", "\n\n".join(_CHAT))
-
-
-def _status(text: str) -> None:
-    dpg.set_value("status_text", text)
 
 
 def _worker(kind: str, payload: str | None) -> None:
@@ -73,17 +61,8 @@ def _start(kind: str, payload: str | None = None) -> None:
     threading.Thread(target=_worker, args=(kind, payload), daemon=True).start()
 
 
-def _train_worker() -> None:
-    try:
-        metrics = nlu.train_and_save()
-        _ASSISTANT.classifier = nlu.IntentModel.load()
-        _MODEL_QUEUE.put(("ok", metrics))
-    except Exception as exc:
-        _MODEL_QUEUE.put(("error", str(exc)))
-
-
 def _poll() -> None:
-    global _BUSY, _MODEL_BUSY
+    global _BUSY
     while True:
         try:
             response = _QUEUE.get_nowait()
@@ -106,25 +85,9 @@ def _poll() -> None:
         _refresh_todos()
         _refresh_audit()
 
-    while True:
-        try:
-            kind, payload = _MODEL_QUEUE.get_nowait()
-        except queue.Empty:
-            break
-        _MODEL_BUSY = False
-        dpg.configure_item("retrain_button", enabled=True)
-        if kind == "ok":
-            dpg.set_value(
-                "train_status",
-                f"Trained: accuracy {payload['accuracy']:.3f}, "
-                f"validation {payload['val_accuracy']:.3f}.",
-            )
-            _refresh_model()
-        else:
-            dpg.set_value("train_status", f"Training failed: {payload}")
-
     for message in actions.drain_messages():
-        _append("Timer: " + message)
+        dpg.set_value("timer_notification_text", message)
+        dpg.configure_item("timer_notification", show=True)
 
 
 def _submit() -> None:
@@ -153,14 +116,9 @@ def _on_send(sender, app_data) -> None:
     _submit()
 
 
-def _quick(sender, app_data, user_data) -> None:
-    _send(user_data)
-
-
 def _nav(sender, app_data, user_data) -> None:
     for page in _PAGES:
         dpg.configure_item(f"page_{page}", show=page == user_data)
-    _status(f"{_PAGE_TITLES[user_data]} · local CNN ready")
 
 
 def _on_confirm(sender, app_data) -> None:
@@ -175,17 +133,19 @@ def _on_cancel(sender, app_data) -> None:
 
 def _toggle_safe(sender, app_data) -> None:
     _ASSISTANT.safe_mode = bool(app_data)
-    _status("Safe mode on · file-moving actions blocked" if app_data else "Safe mode off")
 
 
 def _exit_app(sender=None, app_data=None) -> None:
     dpg.stop_dearpygui()
 
 
+def _dismiss_timer(sender=None, app_data=None) -> None:
+    dpg.configure_item("timer_notification", show=False)
+
+
 def _rescan_apps(sender=None, app_data=None) -> None:
     actions.refresh_apps()
     _refresh_apps()
-    _status(f"Rescanned Start Menu · {len(actions.installed_apps())} apps found")
 
 
 def _refresh_apps(sender=None, app_data=None) -> None:
@@ -284,55 +244,6 @@ def _clear_done(sender=None, app_data=None) -> None:
     _refresh_todos()
 
 
-def _refresh_model() -> None:
-    labels = list(getattr(_ASSISTANT.classifier, "labels", []))
-    metrics = nlu.load_metrics()
-    if metrics:
-        metrics_text = (
-            f"Last training · accuracy {metrics.get('accuracy', 0):.3f} · "
-            f"validation {metrics.get('val_accuracy', 0):.3f} · "
-            f"loss {metrics.get('val_loss', 0):.4f}"
-        )
-    else:
-        metrics_text = "Last training metrics not recorded. Retrain to create them."
-    dpg.set_value("model_status", f"Loaded · {len(labels)} intent classes")
-    dpg.set_value("model_metrics", metrics_text)
-    dpg.set_value("model_classes", " · ".join(labels))
-    dpg.set_value("sidebar_model", f"{len(labels)} classes · CNN")
-    dpg.set_value("model_badge", "CNN ready")
-    _status(f"Model ready · {len(labels)} intents · {len(actions.installed_apps())} apps")
-
-
-def _probe_model(sender=None, app_data=None) -> None:
-    text = dpg.get_value("probe_input").strip()
-    if not text:
-        return
-    try:
-        results = _ASSISTANT.classifier.top_predictions(text, 3)
-    except Exception as exc:
-        dpg.set_value("probe_note", f"Prediction failed: {exc}")
-        return
-    dpg.set_value("probe_note", f"Top 3 classes for: {text}")
-    dpg.delete_item("probe_results", children_only=True)
-    for label, probability in results:
-        with dpg.group(parent="probe_results"):
-            dpg.add_progress_bar(
-                default_value=probability,
-                width=-1,
-                overlay=f"{label}  {probability:.1%}",
-            )
-
-
-def _retrain(sender=None, app_data=None) -> None:
-    global _MODEL_BUSY
-    if _MODEL_BUSY:
-        return
-    _MODEL_BUSY = True
-    dpg.configure_item("retrain_button", enabled=False)
-    dpg.set_value("train_status", "Training on 2,400 generated commands...")
-    threading.Thread(target=_train_worker, daemon=True).start()
-
-
 def _refresh_system(sender=None, app_data=None) -> None:
     try:
         text = actions.system_info({})
@@ -354,39 +265,20 @@ def _refresh_audit(sender=None, app_data=None) -> None:
     dpg.set_value("audit_text", "\n".join(entries) if entries else "No activity yet.")
 
 
-def _sidebar(parent: str) -> None:
-    with dpg.child_window(width=190, height=-36, border=False, parent=parent):
-        dpg.add_text("WORKSPACE", color=MUTED)
-        for label, page in (
-            ("Assistant", "chat"),
-            ("Apps", "apps"),
-            ("Todo list", "todos"),
-            ("Intent CNN", "model"),
-            ("System", "system"),
-            ("Activity", "activity"),
-        ):
-            dpg.add_button(
-                label=label,
-                width=-1,
-                callback=_nav,
-                user_data=page,
-            )
-        dpg.add_spacer(height=18)
-        dpg.add_text("MODEL", color=MUTED)
-        dpg.add_text("", tag="sidebar_model", color=ACCENT)
-        dpg.add_text("character-level", color=MUTED)
-        dpg.add_text("convolutional net", color=MUTED)
+def _ribbon() -> None:
+    for label, page in (
+        ("assistant", "chat"),
+        ("apps", "apps"),
+        ("todo", "todos"),
+        ("system", "system"),
+        ("activity", "activity"),
+    ):
+        dpg.add_button(label=label, callback=_nav, user_data=page)
+    dpg.add_button(label="exit", callback=_exit_app)
 
 
 def _chat_page(parent: str) -> None:
     with dpg.group(tag="page_chat", parent=parent):
-        dpg.add_text("LOCAL ASSISTANT", color=ACCENT)
-        dpg.add_text(
-            "Type a command. A local CNN classifies the intent; nothing leaves this PC.",
-            color=MUTED,
-            wrap=760,
-        )
-        dpg.add_spacer(height=6)
         dpg.add_input_text(
             tag="chat_text",
             multiline=True,
@@ -403,16 +295,6 @@ def _chat_page(parent: str) -> None:
                 callback=_on_enter,
             )
             dpg.add_button(label="Send", callback=_on_send)
-        with dpg.group(horizontal=True):
-            for label, command in (
-                ("Help", "help"),
-                ("Apps", "show apps"),
-                ("Todos", "show todos"),
-                ("System", "system info"),
-                ("Organize", "organize downloads"),
-                ("Undo", "undo organize"),
-            ):
-                dpg.add_button(label=label, callback=_quick, user_data=command)
 
 
 def _apps_page(parent: str) -> None:
@@ -460,43 +342,6 @@ def _todos_page(parent: str) -> None:
                 pass
 
 
-def _model_page(parent: str) -> None:
-    with dpg.group(tag="page_model", show=False, parent=parent):
-        dpg.add_text("INTENT CNN", color=ACCENT)
-        dpg.add_text(
-            "Character-level 1-D CNN trained locally on generated command templates.",
-            color=MUTED,
-            wrap=760,
-        )
-        dpg.add_spacer(height=6)
-        dpg.add_text("", tag="model_status", color=GOOD)
-        dpg.add_text("Embedding 24 · Conv1D 96 × 2 · Dense 96 · Softmax", color=MUTED)
-        dpg.add_text("", tag="model_metrics")
-        dpg.add_text("", tag="model_classes", color=MUTED, wrap=760)
-        dpg.add_separator()
-        dpg.add_text("TRY THE MODEL", color=ACCENT)
-        with dpg.group(horizontal=True):
-            dpg.add_input_text(
-                tag="probe_input",
-                hint="Type a command to see the CNN's top 3 predictions",
-                width=-92,
-                on_enter=True,
-                callback=_probe_model,
-            )
-            dpg.add_button(label="Classify", callback=_probe_model)
-        dpg.add_text("", tag="probe_note", color=MUTED)
-        with dpg.group(tag="probe_results"):
-            pass
-        dpg.add_separator()
-        with dpg.group(horizontal=True):
-            dpg.add_button(
-                label="Retrain model",
-                tag="retrain_button",
-                callback=_retrain,
-            )
-            dpg.add_text("", tag="train_status", color=MUTED)
-
-
 def _system_page(parent: str) -> None:
     with dpg.group(tag="page_system", show=False, parent=parent):
         dpg.add_text("SYSTEM", color=ACCENT)
@@ -536,42 +381,63 @@ def _activity_page(parent: str) -> None:
 def _build_theme() -> None:
     with dpg.theme() as theme:
         with dpg.theme_component(dpg.mvAll):
-            dpg.add_theme_color(dpg.mvThemeCol_Button, (48, 86, 132))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (64, 112, 168))
-            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (38, 70, 110))
+            dpg.add_theme_color(dpg.mvThemeCol_WindowBg, (15, 23, 42, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ChildBg, (20, 30, 49, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Text, (226, 232, 240, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_TextDisabled, MUTED)
+            dpg.add_theme_color(dpg.mvThemeCol_Border, (51, 65, 85, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBg, (30, 41, 59, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgHovered, (45, 61, 81, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_FrameBgActive, (51, 75, 91, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_Button, (22, 78, 79, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonHovered, (25, 105, 102, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_ButtonActive, (20, 130, 120, 255))
             dpg.add_theme_color(dpg.mvThemeCol_CheckMark, ACCENT)
-            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 6)
-            dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 8)
-            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 8, 5)
+            dpg.add_theme_color(dpg.mvThemeCol_Separator, (51, 65, 85, 255))
+            dpg.add_theme_color(dpg.mvThemeCol_PopupBg, (20, 30, 49, 255))
+            dpg.add_theme_style(dpg.mvStyleVar_FrameRounding, 7)
+            dpg.add_theme_style(dpg.mvStyleVar_WindowRounding, 10)
+            dpg.add_theme_style(dpg.mvStyleVar_FramePadding, 10, 7)
+            dpg.add_theme_style(dpg.mvStyleVar_ItemSpacing, 10, 8)
     dpg.bind_theme(theme)
 
 
+def _build_fonts() -> None:
+    global _FONT, _TITLE_FONT
+    paths = (
+        Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts" / "segoeui.ttf",
+        Path("/System/Library/Fonts/SFNS.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+    )
+    font_path = next((path for path in paths if path.is_file()), None)
+    if font_path is None:
+        return
+    with dpg.font_registry() as registry:
+        _FONT = dpg.add_font(str(font_path), 17, parent=registry)
+        _TITLE_FONT = dpg.add_font(str(font_path), 25, parent=registry)
+    dpg.bind_font(_FONT)
+
+
 def _build_ui() -> None:
-    with dpg.window(tag="main_window", label="Offline Assistant", no_title_bar=True):
+    with dpg.window(tag="main_window", label="OfflineDesk", no_title_bar=True):
         with dpg.group(horizontal=True):
-            dpg.add_text("OFFLINE ASSISTANT", color=ACCENT)
-            dpg.add_spacer(width=14)
-            dpg.add_text("CNN ready", tag="model_badge", color=GOOD)
-            dpg.add_spacer(width=24)
+            dpg.add_text("OfflineDesk", tag="brand_text", color=ACCENT)
+            if _TITLE_FONT:
+                dpg.bind_item_font("brand_text", _TITLE_FONT)
             dpg.add_checkbox(
                 label="Safe mode",
-                default_value=False,
+                default_value=True,
                 callback=_toggle_safe,
             )
-            dpg.add_spacer(width=24)
-            dpg.add_button(label="Exit", callback=_exit_app)
+        with dpg.group(horizontal=True):
+            _ribbon()
         dpg.add_separator()
-        with dpg.group(horizontal=True, tag="body"):
-            _sidebar("body")
-            with dpg.child_window(tag="content", width=-1, height=-36, border=False):
-                _chat_page("content")
-                _apps_page("content")
-                _todos_page("content")
-                _model_page("content")
-                _system_page("content")
-                _activity_page("content")
-        dpg.add_separator()
-        dpg.add_text("Starting...", tag="status_text", color=MUTED)
+        with dpg.child_window(tag="content", width=-1, height=-1, border=False):
+            _chat_page("content")
+            _apps_page("content")
+            _todos_page("content")
+            _system_page("content")
+            _activity_page("content")
 
     with dpg.window(
         label="Confirm action",
@@ -595,26 +461,39 @@ def _build_ui() -> None:
             dpg.add_button(label="Confirm", callback=_on_confirm)
             dpg.add_button(label="Cancel", callback=_on_cancel)
 
+    with dpg.window(
+        label="Timer complete",
+        tag="timer_notification",
+        show=False,
+        modal=True,
+        no_close=True,
+        width=360,
+        height=140,
+        pos=[370, 260],
+    ):
+        dpg.add_text("", tag="timer_notification_text", wrap=320)
+        dpg.add_button(label="Dismiss", callback=_dismiss_timer)
+
 
 def run(assistant) -> None:
-    global _ASSISTANT
+    global _ASSISTANT, _BUSY
     _ASSISTANT = assistant
+    _BUSY = False
+    _CHAT.clear()
     dpg.create_context()
+    _build_fonts()
     _build_theme()
     _build_ui()
-    dpg.create_viewport(title="Offline Assistant", width=1100, height=780)
+    dpg.create_viewport(title="OfflineDesk", width=1100, height=780)
     dpg.setup_dearpygui()
     dpg.show_viewport()
     dpg.set_primary_window("main_window", True)
     _refresh_apps()
     _refresh_todos()
-    _refresh_model()
     _refresh_system()
     _refresh_audit()
-    _append(
-        "Assistant: Ready. I can open any installed app, manage todos, and run "
-        "reviewed system actions. Type 'help' for commands."
-    )
+    assistant.safe_mode = True
+    _send("help")
     while dpg.is_dearpygui_running():
         _poll()
         dpg.render_dearpygui_frame()

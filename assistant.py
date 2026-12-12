@@ -18,7 +18,7 @@ class Response:
 
 
 class Assistant:
-    def __init__(self, classifier=None, safe_mode: bool = False):
+    def __init__(self, classifier=None, safe_mode: bool = True):
         self.classifier = classifier or IntentModel.load()
         self.safe_mode = safe_mode
         self.pending: tuple[str, dict[str, Any]] | None = None

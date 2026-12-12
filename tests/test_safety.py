@@ -28,6 +28,16 @@ def test_parse_minutes_bounds():
             safety.parse_minutes(bad)
 
 
+def test_parse_fractional_timer_units():
+    assert safety.parse_duration_seconds("1.5", "hours") == 5400
+    assert safety.parse_duration_seconds("0.25", "minutes") == 15
+    assert safety.parse_duration_seconds("2.5", "seconds") == 2.5
+    with pytest.raises(SafetyError):
+        safety.parse_duration_seconds("24.1", "hours")
+    with pytest.raises(SafetyError):
+        safety.parse_duration_seconds("nan", "minutes")
+
+
 def test_audit_writes_one_truncated_record():
     safety.audit(
         "add_todo",

@@ -31,14 +31,11 @@ OUTCOMES = {"ok", "refused", "cancelled", "error"}
 
 
 class SafetyError(Exception):
-    """Policy failure.
-    """
-
+    pass
 
 def sanitize(text: str) -> str:
     if not isinstance(text, str):
         raise SafetyError("Please type a command.")
-    # Preserve word boundaries.
     printable = "".join(ch if ch.isprintable() else " " for ch in text)
     cleaned = " ".join(printable.split())
     if not cleaned:
@@ -59,6 +56,36 @@ def parse_minutes(value: Any) -> int:
     if minutes < 0 or minutes > 1_440:
         raise SafetyError("Minutes must be between 0 and 1,440.")
     return minutes
+
+
+def parse_duration_seconds(value: Any, unit: str) -> float:
+    try:
+        number = float(str(value).strip())
+    except ValueError as exc:
+        raise SafetyError("Timer duration must be a number.") from exc
+    if not math.isfinite(number) or number < 0:
+        raise SafetyError("Timer duration must be a non-negative number.")
+    units = {
+        "s": 1,
+        "sec": 1,
+        "second": 1,
+        "seconds": 1,
+        "m": 60,
+        "min": 60,
+        "minute": 60,
+        "minutes": 60,
+        "h": 3600,
+        "hr": 3600,
+        "hour": 3600,
+        "hours": 3600,
+    }
+    multiplier = units.get(str(unit).strip().lower())
+    if multiplier is None:
+        raise SafetyError("Use seconds, minutes, or hours.")
+    seconds = number * multiplier
+    if seconds > 86_400:
+        raise SafetyError("Timer duration must be at most 24 hours.")
+    return seconds
 
 
 def _short(value: Any, limit: int) -> str:

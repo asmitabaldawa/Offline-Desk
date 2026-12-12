@@ -9,15 +9,30 @@ import nlu
 import tracking
 
 
+def intent_metrics(truth, predicted, classes: int) -> dict[str, float]:
+    import numpy as np
+
+    scores = []
+    for label in range(classes):
+        true_positive = np.count_nonzero((truth == label) & (predicted == label))
+        false_positive = np.count_nonzero((truth != label) & (predicted == label))
+        false_negative = np.count_nonzero((truth == label) & (predicted != label))
+        denominator = 2 * true_positive + false_positive + false_negative
+        scores.append(2 * true_positive / denominator if denominator else 0.0)
+    return {
+        "accuracy": float(np.mean(truth == predicted)),
+        "macro_f1": float(np.mean(scores)),
+    }
+
+
 def benchmark_intent(
     epochs: int, per_intent: int, seed: int, track: bool = True
 ) -> dict[str, float]:
     import numpy as np
-    from sklearn.metrics import accuracy_score, f1_score
 
     if not nlu.model_is_current():
         print("No current saved intent model; training one first...")
-        nlu.train_and_save(epochs=epochs, per_intent=per_intent, seed=seed)
+        nlu.train_and_save(epochs=epochs, per_intent=per_intent, seed=seed, track=track)
 
     model = nlu.IntentModel.load()
     texts, labels = nlu.generate_dataset(per_intent=60, seed=seed + 1_000)
@@ -25,11 +40,10 @@ def benchmark_intent(
     probabilities = model.model.predict(x, verbose=0)
     predicted = probabilities.argmax(axis=1)
     truth = [model.labels.index(label) for label in labels]
-    metrics = {
-        "accuracy": float(accuracy_score(truth, predicted)),
-        "macro_f1": float(f1_score(truth, predicted, average="macro", zero_division=0)),
-        "mean_confidence": float(probabilities.max(axis=1).mean()),
-    }
+    metrics = intent_metrics(
+        np.asarray(truth), predicted, len(model.labels)
+    )
+    metrics["mean_confidence"] = float(probabilities.max(axis=1).mean())
     if track:
         tracking.log_run(
             "benchmark-intent-cnn",

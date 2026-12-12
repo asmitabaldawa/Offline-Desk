@@ -66,6 +66,27 @@ def test_timer_cap_is_five(monkeypatch):
         actions.set_timer({"minutes": 5})
 
 
+def test_timer_accepts_fractional_hours(monkeypatch):
+    delays = []
+
+    class FakeTimer:
+        def __init__(self, delay, callback, args):
+            delays.append(delay)
+            self.callback = callback
+            self.args = args
+            self.alive = True
+
+        def is_alive(self):
+            return self.alive
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(actions.threading, "Timer", FakeTimer)
+    assert actions.set_timer({"duration": "1.5", "unit": "hours"}) == "Timer set for 1.5 hours."
+    assert delays == [5400]
+
+
 def test_timer_completion_reaches_messages():
     actions.set_timer({"minutes": 0})
     deadline = time.time() + 3
