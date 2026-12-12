@@ -20,9 +20,13 @@ def test_open_unknown_app_does_not_launch():
 
 def test_resolve_app_uses_scanned_start_menu(tmp_path, monkeypatch):
     (tmp_path / "Fake App.lnk").write_text("", encoding="utf-8")
+    (tmp_path / "Uninstall Fake App.lnk").write_text("", encoding="utf-8")
     monkeypatch.setattr(actions, "_start_menu_dirs", lambda: [tmp_path])
     monkeypatch.setattr(actions, "_DISCOVERED", None)
 
+    apps = actions.installed_apps()
+    assert "fake app" in apps
+    assert not any("uninstall" in name for name in apps)
     assert actions.resolve_app("fake app") == "fake app"
     assert actions.resolve_app("fake ap") == "fake app"
 

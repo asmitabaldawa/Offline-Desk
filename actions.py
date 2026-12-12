@@ -15,7 +15,7 @@ from typing import Any
 from rapidfuzz import fuzz, process
 
 from nlu import INTENT_TEMPLATES
-from safety import RISK, SafetyError, looks_secret, parse_amount, parse_minutes
+from safety import RISK, SafetyError, parse_minutes
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -71,6 +71,14 @@ else:
     }
 
 _APP_SUFFIXES = {".lnk"}
+_SKIP_APP_WORDS = (
+    "uninstall",
+    "readme",
+    "release notes",
+    "documentation",
+    "website",
+    "manual",
+)
 _DISCOVERED: dict[str, str] | None = None
 
 
@@ -98,7 +106,9 @@ def _scan_start_menu(roots: list[Path]) -> dict[str, str]:
                 if path.suffix.lower() not in _APP_SUFFIXES:
                     continue
                 name = path.stem.strip().lower()
-                if name and name not in found:
+                if name and name not in found and not any(
+                    word in name for word in _SKIP_APP_WORDS
+                ):
                     found[name] = str(path)
     return found
 
@@ -108,6 +118,12 @@ def installed_apps() -> dict[str, str]:
     if _DISCOVERED is None:
         _DISCOVERED = _scan_start_menu(_start_menu_dirs())
     return {**APPS, **_DISCOVERED}
+
+
+def refresh_apps() -> dict[str, str]:
+    global _DISCOVERED
+    _DISCOVERED = _scan_start_menu(_start_menu_dirs())
+    return installed_apps()
 
 
 CATEGORIES = {
@@ -132,154 +148,6 @@ CATEGORIES = {
     "Installers": {".exe", ".msi", ".dmg", ".pkg", ".deb", ".appimage"},
 }
 
-EXPENSE_TRAINING = {
-    "Food": [
-        "coffee",
-        "lunch",
-        "pizza",
-        "groceries",
-        "restaurant dinner",
-        "burger and fries",
-        "breakfast",
-        "tea and snack",
-        "espresso",
-        "bagel",
-        "ramen",
-        "burrito",
-        "smoothie",
-        "diner meal",
-        "takeout food",
-        "snack bar",
-        "cafe latte",
-        "grocery store",
-        "pasta",
-        "steak dinner",
-        "sushi bar",
-        "sandwich shop",
-        "orange drink",
-        "food delivery",
-    ],
-    "Transport": [
-        "bus ticket",
-        "train fare",
-        "taxi ride",
-        "gas",
-        "fuel",
-        "parking",
-        "uber ride",
-        "subway",
-        "metro pass",
-        "petrol station",
-        "bike service",
-        "car repair",
-        "toll road",
-        "airport shuttle",
-        "bus pass",
-        "rideshare",
-        "diesel fuel",
-        "ferry ticket",
-        "tram",
-        "commute",
-    ],
-    "Shopping": [
-        "book",
-        "shoes",
-        "shirt",
-        "headphones",
-        "gift",
-        "furniture",
-        "electronics",
-        "clothes",
-        "jacket store",
-        "laptop accessory",
-        "desk light",
-        "sneaker shop",
-        "stationery",
-        "watch",
-        "handbag",
-        "jeans",
-        "home decor",
-        "toy store",
-        "phone case",
-        "computer monitor",
-    ],
-    "Bills": [
-        "rent",
-        "electricity bill",
-        "internet bill",
-        "phone bill",
-        "water bill",
-        "insurance",
-        "utility",
-        "heating bill",
-        "mobile bill",
-        "rent payment",
-        "home insurance",
-        "water utility",
-        "gas bill",
-        "council tax",
-        "loan payment",
-        "credit card bill",
-        "trash collection",
-        "tv license",
-    ],
-    "Entertainment": [
-        "movie ticket",
-        "concert",
-        "game",
-        "netflix",
-        "museum",
-        "streaming subscription",
-        "movie theater",
-        "music event",
-        "gaming",
-        "music streaming",
-        "zoo entry",
-        "comedy club",
-        "bowling alley",
-        "festival ticket",
-        "board game",
-        "amusement park",
-        "cinema ticket",
-        "art show",
-    ],
-    "Health": [
-        "medicine",
-        "pharmacy",
-        "doctor visit",
-        "dentist",
-        "gym membership",
-        "vitamins",
-        "pain relief",
-        "eye exam",
-        "yoga studio",
-        "dental visit",
-        "hospital bill",
-        "clinic fee",
-        "prescription",
-        "physio session",
-        "first aid",
-        "optician",
-        "wellness course",
-        "health check",
-    ],
-    "Other": [
-        "misc",
-        "other",
-        "unknown item",
-        "something",
-        "random item",
-        "miscellaneous purchase",
-        "small buy",
-        "unsorted",
-        "general item",
-        "odd item",
-        "unexpected expense",
-        "various",
-    ],
-}
-
-_expense_model = None
 
 
 def _downloads_dir() -> Path:
@@ -552,146 +420,118 @@ def _connect() -> sqlite3.Connection:
     connection = sqlite3.connect(DB_PATH)
     connection.row_factory = sqlite3.Row
     connection.execute(
-        "CREATE TABLE IF NOT EXISTS expenses ("
-        "id INTEGER PRIMARY KEY, ts TEXT, amount REAL, item TEXT, category TEXT)"
-    )
-    connection.execute(
-        "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, ts TEXT, text TEXT)"
+        "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY, ts TEXT, "
+        "text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, done_ts TEXT)"
     )
     return connection
 
 
-def expense_model():
-    global _expense_model
-    if _expense_model is None:
-        from sklearn.feature_extraction.text import TfidfVectorizer
-        from sklearn.linear_model import LogisticRegression
-        from sklearn.pipeline import make_pipeline
-
-        texts = []
-        labels = []
-        for category, samples in EXPENSE_TRAINING.items():
-            for sample in samples:
-                texts.append(sample)
-                labels.append(category)
-        pipeline = make_pipeline(
-            TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 5)),
-            LogisticRegression(max_iter=1000),
-        )
-        pipeline.fit(texts, labels)
-        _expense_model = pipeline
-    return _expense_model
+def _ts() -> str:
+    return datetime.now().isoformat(timespec="seconds")
 
 
-def log_expense(slots: dict[str, Any]) -> str:
-    amount = parse_amount(slots.get("amount", ""))
+def add_todo(slots: dict[str, Any]) -> str:
     item = str(slots.get("item", "")).strip()
     if not item:
-        raise SafetyError("What did you spend it on?")
+        raise SafetyError("What should I add to your todo list?")
     if len(item) > 200:
-        raise SafetyError("That expense description is too long.")
-    category = str(expense_model().predict([item])[0])
+        raise SafetyError("That todo is too long (max 200 characters).")
     connection = _connect()
     try:
         with connection:
             connection.execute(
-                "INSERT INTO expenses (ts, amount, item, category) VALUES (?, ?, ?, ?)",
-                (datetime.now().isoformat(timespec="seconds"), amount, item, category),
+                "INSERT INTO todos (ts, text) VALUES (?, ?)", (_ts(), item)
             )
     finally:
         connection.close()
-    return f"Logged {amount:.2f} for {item} ({category})."
+    return f"Added todo: {item}"
 
 
-def expense_summary() -> dict[str, Any]:
-    month = datetime.now().strftime("%Y-%m")
+def todos(include_done: bool = True) -> list[dict[str, Any]]:
+    query = "SELECT id, ts, text, done, done_ts FROM todos "
+    if not include_done:
+        query += "WHERE done = 0 "
+    query += "ORDER BY done, id"
     connection = _connect()
     try:
-        rows = connection.execute(
-            "SELECT category, ROUND(SUM(amount), 2) AS total FROM expenses "
-            "WHERE substr(ts, 1, 7) = ? GROUP BY category ORDER BY total DESC",
-            (month,),
-        ).fetchall()
-        total, count = connection.execute(
-            "SELECT COALESCE(SUM(amount), 0), COUNT(*) FROM expenses "
-            "WHERE substr(ts, 1, 7) = ?",
-            (month,),
+        rows = connection.execute(query).fetchall()
+    finally:
+        connection.close()
+    return [dict(row) for row in rows]
+
+
+def _find_todo(item: str) -> sqlite3.Row | None:
+    connection = _connect()
+    try:
+        if item.isdigit():
+            return connection.execute(
+                "SELECT id, text FROM todos WHERE id = ?", (int(item),)
+            ).fetchone()
+        return connection.execute(
+            "SELECT id, text FROM todos WHERE done = 0 AND text LIKE ? "
+            "ORDER BY id LIMIT 1",
+            (f"%{item}%",),
         ).fetchone()
     finally:
         connection.close()
-    return {
-        "month": month,
-        "total": float(total),
-        "count": int(count),
-        "categories": [(row["category"], float(row["total"])) for row in rows],
-    }
 
 
-def show_expenses(slots: dict[str, Any] | None = None) -> str:
-    summary = expense_summary()
-    if not summary["count"]:
-        return f"No expenses logged this month ({summary['month']})."
-    lines = [
-        f"Spent {summary['total']:.2f} this month across "
-        f"{summary['count']} expense(s)."
-    ]
-    for category, total in summary["categories"]:
-        lines.append(f"  {category}: {total:.2f}")
-    return "\n".join(lines)
-
-
-def add_note(slots: dict[str, Any]) -> str:
-    note = str(slots.get("note", "")).strip()
-    if not note:
-        raise SafetyError("What should I remember?")
-    if len(note) > 2_000:
-        raise SafetyError("That note is too long (max 2,000 characters).")
-    if looks_secret(note):
-        raise SafetyError("That looks like a secret. I won't save passwords or card numbers.")
+def set_todo_done(todo_id: int, done: bool) -> None:
     connection = _connect()
     try:
         with connection:
             connection.execute(
-                "INSERT INTO notes (ts, text) VALUES (?, ?)",
-                (datetime.now().isoformat(timespec="seconds"), note),
+                "UPDATE todos SET done = ?, done_ts = ? WHERE id = ?",
+                (1 if done else 0, _ts() if done else None, todo_id),
             )
     finally:
         connection.close()
-    return "Note saved."
 
 
-def search_notes(slots: dict[str, Any]) -> str:
-    query = str(slots.get("query", "")).strip()
-    if not query:
-        raise SafetyError("What should I search for?")
+def delete_todo(todo_id: int) -> None:
     connection = _connect()
     try:
-        rows = connection.execute(
-            "SELECT id, ts, text FROM notes ORDER BY id DESC"
-        ).fetchall()
+        with connection:
+            connection.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
     finally:
         connection.close()
+
+
+def clear_done_todos() -> int:
+    connection = _connect()
+    try:
+        with connection:
+            cursor = connection.execute("DELETE FROM todos WHERE done = 1")
+            return cursor.rowcount
+    finally:
+        connection.close()
+
+
+def list_todos(slots: dict[str, Any] | None = None) -> str:
+    rows = todos()
     if not rows:
-        return "No notes saved yet."
-
-    from sklearn.feature_extraction.text import TfidfVectorizer
-    from sklearn.metrics.pairwise import cosine_similarity
-
-    vectorizer = TfidfVectorizer(analyzer="char_wb", ngram_range=(2, 4))
-    matrix = vectorizer.fit_transform([row["text"] for row in rows])
-    scores = cosine_similarity(vectorizer.transform([query]), matrix)[0]
-    matches = [(float(score), row) for score, row in zip(scores, rows) if score >= 0.1]
-    matches.sort(key=lambda pair: pair[0], reverse=True)
-    if not matches:
-        return f"No notes matched '{query}'."
-    lines = [f"Found {len(matches)} note(s) for '{query}':"]
-    for _score, row in matches[:5]:
-        text = row["text"].replace("\n", " ")
-        snippet = text if len(text) <= 200 else text[:197] + "..."
-        lines.append(f"  {row['ts'][:10]}  {snippet}")
-    if len(matches) > 5:
-        lines.append("  ...showing the top 5")
+        return "Your todo list is empty."
+    lines = [f"{len(rows)} todo(s):"]
+    for row in rows:
+        mark = "x" if row["done"] else " "
+        lines.append(f"  [{mark}] {row['id']}. {row['text']}")
     return "\n".join(lines)
+
+
+def complete_todo(slots: dict[str, Any]) -> str:
+    item = str(slots.get("item", "")).strip()
+    if not item:
+        raise SafetyError("Which todo should I complete?")
+    row = _find_todo(item)
+    if row is None:
+        raise SafetyError(f"No open todo matched '{item}'.")
+    set_todo_done(int(row["id"]), True)
+    return f"Completed: {row['text']}"
+
+
+def list_apps(slots: dict[str, Any] | None = None) -> str:
+    names = sorted(installed_apps())
+    return f"{len(names)} apps available to open:\n" + ", ".join(names)
 
 
 def _timer_done(minutes: int) -> None:
@@ -758,14 +598,15 @@ def list_running(slots: dict[str, Any] | None = None) -> str:
 
 HELP_TEXT = """I can:
 - Open any installed app: "open discord" or "open visual studio code"
+- List available apps: "show apps"
 - Show system info: "system info"
 - List processes: "list running processes"
 - Find files: "find file report"
 - Organize Downloads (asks first): "organize downloads"
 - Undo the last organize (asks first): "undo organize"
-- Log expenses: "spent 12.50 on coffee"
-- Show this month's total: "show expenses"
-- Save and search notes: "note buy milk"
+- Add a todo: "todo buy milk"
+- Show todos: "show todos"
+- Complete a todo: "complete todo buy milk"
 - Set a timer: "timer for 5 minutes"
 
 I never delete files, overwrite files, or run shell commands.
@@ -780,12 +621,12 @@ ACTIONS = {
     "help": help_action,
     "system_info": system_info,
     "list_running": list_running,
-    "show_expenses": show_expenses,
-    "search_notes": search_notes,
+    "list_todos": list_todos,
+    "list_apps": list_apps,
     "find_file": find_file,
     "open_app": open_app,
-    "log_expense": log_expense,
-    "add_note": add_note,
+    "add_todo": add_todo,
+    "complete_todo": complete_todo,
     "set_timer": set_timer,
     "organize_downloads": organize_apply,
     "undo_organize": undo_organize,

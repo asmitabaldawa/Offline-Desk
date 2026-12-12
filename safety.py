@@ -4,7 +4,6 @@ import json
 import math
 import re
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
@@ -16,12 +15,12 @@ RISK = {
     "help": "none",
     "system_info": "none",
     "list_running": "none",
-    "show_expenses": "none",
-    "search_notes": "none",
+    "list_todos": "none",
+    "list_apps": "none",
     "find_file": "low",
     "open_app": "low",
-    "log_expense": "low",
-    "add_note": "low",
+    "add_todo": "low",
+    "complete_todo": "low",
     "set_timer": "low",
     "organize_downloads": "medium",
     "undo_organize": "medium",
@@ -29,11 +28,6 @@ RISK = {
 NEEDS_CONFIRM = {"none": False, "low": False, "medium": True}
 MIN_CONFIDENCE = {"none": 0.5, "low": 0.6, "medium": 0.8}
 OUTCOMES = {"ok", "refused", "cancelled", "error"}
-
-_SECRET_WORDS = re.compile(
-    r"\b(?:password|passwd|pwd|token|api[\s_-]?key|apikey)\b", re.IGNORECASE
-)
-_CARD = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
 
 
 class SafetyError(Exception):
@@ -54,22 +48,6 @@ def sanitize(text: str) -> str:
     return cleaned
 
 
-def parse_amount(value: Any) -> float:
-    text = str(value).strip().replace(",", "")
-    text = re.sub(r"^[\$€£]", "", text)
-    try:
-        amount = Decimal(text)
-    except InvalidOperation as exc:
-        raise SafetyError("Amount must be a number.") from exc
-    if not amount.is_finite():
-        raise SafetyError("Amount must be a number.")
-    if amount <= 0:
-        raise SafetyError("Amount must be more than 0.")
-    if amount > Decimal("100000"):
-        raise SafetyError("Amount must be at most 100,000.")
-    return float(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-
 def parse_minutes(value: Any) -> int:
     try:
         number = float(str(value).strip())
@@ -81,16 +59,6 @@ def parse_minutes(value: Any) -> int:
     if minutes < 0 or minutes > 1_440:
         raise SafetyError("Minutes must be between 0 and 1,440.")
     return minutes
-
-
-def looks_secret(text: str) -> bool:
-    if _SECRET_WORDS.search(text):
-        return True
-    for match in _CARD.finditer(text):
-        digits = re.sub(r"\D", "", match.group())
-        if 13 <= len(digits) <= 19:
-            return True
-    return False
 
 
 def _short(value: Any, limit: int) -> str:
@@ -108,7 +76,7 @@ def audit(
         raise ValueError(f"invalid audit outcome: {outcome}")
     clean_slots = {}
     for key, value in (slots or {}).items():
-        clean_slots[key] = "[redacted]" if key == "note" else _short(value, 80)
+        clean_slots[key] = _short(value, 80)
     record = {
         "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "intent": intent,

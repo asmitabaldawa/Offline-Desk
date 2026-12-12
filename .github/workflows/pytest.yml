@@ -25,7 +25,6 @@ jobs:
           --epochs 8
           --no-tracking
           --min-intent-accuracy 0.8
-          --min-expense-accuracy 0.75
       - name: Unit tests (last)
         run: python -m pytest -q
 

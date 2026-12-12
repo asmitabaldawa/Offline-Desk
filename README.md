@@ -1,8 +1,8 @@
 # Offline Assistant
 
 A cross-platform desktop assistant that classifies commands locally and runs
-reviewed actions. It combines a Keras intent CNN with scikit-learn models for
-expense categorization and note search.
+reviewed actions. It combines a Keras character-level intent CNN with a
+Start Menu app catalog and a local todo list.
 
 **Runtime:** Dear PyGui interface, no LLM or network service required.
 **MLOps:** reproducible benchmarks, local MLflow tracking, a Flask results API,
@@ -38,16 +38,17 @@ The first launch trains the intent model if it is missing. Run tests with
 
 ## Features
 
-- Local intent classification and reviewed assistant actions.
-- Expense logging and categorization, notes and search, timers, and system info.
-- File organization with preview, confirmation, and undo.
+- Intent CNN with a live prediction inspector and one-click retraining.
+- Start Menu app discovery with a searchable launch list.
+- Local todo list with add, complete, and delete actions.
+- Timers, file search, system info, and reviewed Download organization.
 - Safety controls: no shell commands or file deletion, and an append-only
   audit log. App launching uses entries scanned from the Start Menu plus a
   small fallback list.
 
-Example commands: `open discord`, `spent 12.50 on coffee`, `note buy milk`,
-`organize downloads`. File-moving actions require confirmation; Safe mode
-blocks them.
+Example commands: `open discord`, `todo buy milk`, `show todos`,
+`complete todo buy milk`, `organize downloads`. File-moving actions require
+confirmation; Safe mode blocks them.
 
 ## MLOps workflows
 
@@ -75,7 +76,7 @@ store.
 <summary>Benchmark, track, and compare models</summary>
 
 1. Run the benchmark. The first run trains the intent CNN if its saved model is
-   missing. MLflow tracking is enabled by default.
+   missing or out of date. MLflow tracking is enabled by default.
 
    ```bash
    python benchmarks.py
@@ -85,7 +86,7 @@ store.
 
    ```bash
    python benchmarks.py --epochs 12 --per-intent 300
-   python benchmarks.py --min-intent-accuracy 0.9 --min-expense-accuracy 0.8
+   python benchmarks.py --min-intent-accuracy 0.9
    ```
 
 3. Start the MLflow dashboard in another terminal:
@@ -96,8 +97,8 @@ store.
 
 4. Open <http://127.0.0.1:5000>, select the `offline-assistant` experiment, and
    compare benchmark runs. Intent runs log accuracy, macro F1, and mean
-   confidence; expense runs log accuracy and macro F1. Training runs include
-   validation metrics and the saved intent model artifacts.
+   confidence. Training runs include validation metrics and the saved intent
+   model artifacts.
 
 Use `python benchmarks.py --no-tracking` to run without writing MLflow data.
 
@@ -127,8 +128,8 @@ separate from MLflow's `mlflow.db` and `mlruns/`.
    python benchmarks.py --api-url http://127.0.0.1:5001
    ```
 
-   The command evaluates both models and sends two requests: `intent-cnn` and
-   `expense-logreg`. MLflow tracking remains enabled by default. Add
+   The command evaluates the intent model and sends one request: `intent-cnn`.
+   MLflow tracking remains enabled by default. Add
    `--no-tracking` to skip MLflow while still sending results to this API.
    Successful submissions print the SQLite record IDs.
 
@@ -232,9 +233,9 @@ the image to a registry.
 <summary>Run the CI checks</summary>
 
 The `Project Test CI` workflow at `.github/workflows/pytest.yml` is manually
-triggered only from the GitHub Actions tab. It installs dependencies, runs both
-benchmarks without MLflow tracking, checks minimum accuracy thresholds, and
-runs the test suite. After those checks pass, a separate job builds the
+triggered only from the GitHub Actions tab. It installs dependencies, runs the
+intent benchmark without MLflow tracking, checks the minimum accuracy threshold,
+and runs the test suite. After those checks pass, a separate job builds the
 `offline-assistant-benchmark-api:latest` Docker image, exports it as a
 compressed archive, and uploads the
 `offline-assistant-benchmark-api-image` artifact to that workflow run. The
@@ -249,7 +250,7 @@ image is not pushed to a registry.
 | `models/` | Trained intent model and labels |
 | `mlflow.db`, `mlruns/` | MLflow run metadata and artifacts |
 | `data/benchmarks.db` | Flask API benchmark results |
-| `data/app.db` | Expenses and notes |
+| `data/app.db` | Todo list |
 | `data/audit.jsonl` | Assistant action audit log |
 
 The app runs offline; MLflow and the benchmark API are optional local

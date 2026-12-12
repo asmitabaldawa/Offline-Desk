@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent
 MODEL_DIR = ROOT / "models"
 MODEL_PATH = MODEL_DIR / "intent.keras"
 LABELS_PATH = MODEL_DIR / "labels.json"
+METRICS_PATH = MODEL_DIR / "metrics.json"
 
 MAX_LEN = 80
 CHARS = " abcdefghijklmnopqrstuvwxyz0123456789.,'_-/:$%"
@@ -43,22 +44,13 @@ INTENT_TEMPLATES = {
         "show current processes",
         "running programs",
     ],
-    "show_expenses": [
-        "show expenses",
-        "how much did i spend",
-        "monthly spending",
-        "show my expenses this month",
-        "expense report",
-        "total expenses",
-        "spending summary",
-    ],
-    "search_notes": [
-        "search notes for {query}",
-        "find a note about {query}",
-        "look up notes on {query}",
-        "search my notes {query}",
-        "note search {query}",
-        "search for notes about {query}",
+    "list_todos": [
+        "show todos",
+        "list todos",
+        "show my todo list",
+        "what are my todos",
+        "my tasks",
+        "show tasks",
     ],
     "find_file": [
         "find file {query}",
@@ -76,22 +68,27 @@ INTENT_TEMPLATES = {
         "open up {app}",
         "i want to open {app}",
     ],
-    "log_expense": [
-        "spent {amount} on {item}",
-        "i spent {amount} on {item}",
-        "log expense {amount} for {item}",
-        "paid {amount} for {item}",
-        "record {amount} spent on {item}",
-        "{amount} on {item}",
-        "add expense {amount} {item}",
+    "list_apps": [
+        "show apps",
+        "list apps",
+        "what apps can you open",
+        "show installed apps",
+        "available apps",
+        "which apps are available",
     ],
-    "add_note": [
-        "note {note}",
-        "add note {note}",
-        "save note {note}",
-        "remember {note}",
-        "write down {note}",
-        "make a note {note}",
+    "add_todo": [
+        "add todo {item}",
+        "todo {item}",
+        "add task {item}",
+        "new task {item}",
+        "remember to {item}",
+    ],
+    "complete_todo": [
+        "complete todo {item}",
+        "finish todo {item}",
+        "mark {item} done",
+        "check off {item}",
+        "done with {item}",
     ],
     "set_timer": [
         "timer for {minutes} minutes",
@@ -124,7 +121,7 @@ SLOT_VALUES = {
         "budget",
         "tax return",
         "vacation photos",
-        "meeting notes",
+        "meeting agenda",
         "project plan",
         "invoice",
         "resume",
@@ -143,50 +140,20 @@ SLOT_VALUES = {
         "file explorer",
         "vscode",
     ],
-    "amount": [
-        "3.50",
-        "12.50",
-        "24",
-        "7.99",
-        "120",
-        "45.20",
-        "8.75",
-        "19.99",
-        "$14.25",
-    ],
     "item": [
-        "coffee",
-        "lunch",
-        "bus ticket",
-        "groceries",
-        "movie ticket",
-        "gas",
-        "pizza",
-        "book",
-        "medicine",
+        "buy milk",
+        "call the dentist",
+        "finish the report",
+        "pay rent",
+        "water the plants",
+        "book a train ticket",
+        "update the project plan",
+        "clean the desk",
     ],
     "minutes": ["1", "5", "10", "25", "40", "60", "90"],
-    "note": [
-        "buy milk",
-        "call mom at six",
-        "meeting moved to friday",
-        "pay rent tomorrow",
-        "pick up dry cleaning",
-        "water the plants",
-    ],
 }
 
-_AMOUNT = r"[$€£]?[\d][\d,.]*"
-
 SLOT_RULES = {
-    "search_notes": [
-        re.compile(
-            r"^(?:search|find|look\s+up)\s+(?:for\s+)?(?:a\s+|my\s+)?notes?"
-            r"(?:\s+(?:about|on|for))?\s+(?P<query>.+)$",
-            re.IGNORECASE,
-        ),
-        re.compile(r"^(?:note\s+search|notes?\s+on)\s+(?P<query>.+)$", re.IGNORECASE),
-    ],
     "find_file": [
         re.compile(
             r"^(?:find|locate|search\s+for|look\s+for)\s+(?:a\s+)?file"
@@ -206,37 +173,22 @@ SLOT_RULES = {
             re.IGNORECASE,
         )
     ],
-    "log_expense": [
+    "add_todo": [
         re.compile(
-            rf"^(?:i\s+)?spent\s+(?P<amount>{_AMOUNT})\s+(?:on|for)\s+(?P<item>.+)$",
+            r"^(?:add|new)\s+(?:a\s+)?(?:todo|task)(?:\s+(?:to|:))?\s+(?P<item>.+)$",
             re.IGNORECASE,
         ),
-        re.compile(
-            rf"^(?:log|record|add)\s+(?:an?\s+)?expense\s+(?:of\s+)?"
-            rf"(?P<amount>{_AMOUNT})\s*(?:for|on)?\s*(?P<item>.+)$",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            rf"^(?:paid)\s+(?P<amount>{_AMOUNT})\s+(?:for|on)\s+(?P<item>.+)$",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            rf"^(?:log|record)\s+(?P<amount>{_AMOUNT})\s+spent\s+(?:on|for)\s+"
-            rf"(?P<item>.+)$",
-            re.IGNORECASE,
-        ),
-        re.compile(
-            rf"^(?P<amount>{_AMOUNT})\s+(?:on|for)\s+(?P<item>.+)$",
-            re.IGNORECASE,
-        ),
+        re.compile(r"^todo\s+(?P<item>.+)$", re.IGNORECASE),
+        re.compile(r"^remember\s+to\s+(?P<item>.+)$", re.IGNORECASE),
     ],
-    "add_note": [
-        re.compile(r"^(?:add\s+)?(?:a\s+)?note\s+(?P<note>.+)$", re.IGNORECASE),
-        re.compile(r"^save\s+(?:a\s+)?note\s+(?P<note>.+)$", re.IGNORECASE),
-        re.compile(r"^(?:remember|write\s+down)\s+(?P<note>.+)$", re.IGNORECASE),
+    "complete_todo": [
         re.compile(
-            r"^make\s+(?:a\s+)?note(?:\s+about)?\s+(?P<note>.+)$", re.IGNORECASE
+            r"^(?:complete|finish|check\s+off)\s+(?:the\s+)?(?:todo|task)?\s*"
+            r"(?P<item>.+)$",
+            re.IGNORECASE,
         ),
+        re.compile(r"^mark\s+(?P<item>.+?)\s+(?:as\s+)?done$", re.IGNORECASE),
+        re.compile(r"^(?:done|finished)\s+(?:with\s+)?(?P<item>.+)$", re.IGNORECASE),
     ],
     "set_timer": [
         re.compile(
@@ -367,6 +319,7 @@ def train_and_save(
         "val_accuracy": float(history.history["val_accuracy"][-1]),
         "val_loss": float(history.history["val_loss"][-1]),
     }
+    METRICS_PATH.write_text(json.dumps(metrics, indent=2), encoding="utf-8")
     try:
         import tracking
 
@@ -402,13 +355,43 @@ class IntentModel:
 
         model = keras.models.load_model(MODEL_PATH)
         labels = json.loads(LABELS_PATH.read_text(encoding="utf-8"))
+        if labels != list(INTENT_TEMPLATES):
+            raise FileNotFoundError(
+                "The saved intent model is out of date. Delete models/ and run "
+                "'python main.py' to retrain it."
+            )
         return cls(model, labels)
 
-    def predict(self, text: str) -> tuple[str, float]:
+    def _probabilities(self, text: str):
         import numpy as np
 
-        probabilities = self.model.predict(
+        return self.model.predict(
             np.asarray([encode(text)], dtype="int32"), verbose=0
         )[0]
+
+    def predict(self, text: str) -> tuple[str, float]:
+        probabilities = self._probabilities(text)
         index = int(probabilities.argmax())
         return self.labels[index], float(probabilities[index])
+
+    def top_predictions(self, text: str, k: int = 3) -> list[tuple[str, float]]:
+        probabilities = self._probabilities(text)
+        order = probabilities.argsort()[::-1][:k]
+        return [(self.labels[int(index)], float(probabilities[index])) for index in order]
+
+
+def load_metrics() -> dict[str, float]:
+    try:
+        return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def model_is_current() -> bool:
+    if not MODEL_PATH.exists() or not LABELS_PATH.exists():
+        return False
+    try:
+        labels = json.loads(LABELS_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    return labels == list(INTENT_TEMPLATES)

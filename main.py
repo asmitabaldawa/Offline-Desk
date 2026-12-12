@@ -8,8 +8,8 @@ from safety import DATA_DIR
 def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     nlu.MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    if not nlu.MODEL_PATH.exists() or not nlu.LABELS_PATH.exists():
-        print("Training the intent model (first run only)...")
+    if not nlu.model_is_current():
+        print("Training the intent model...")
         metrics = nlu.train_and_save()
         print(
             "Trained: "
