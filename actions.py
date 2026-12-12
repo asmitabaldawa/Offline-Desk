@@ -70,6 +70,46 @@ else:
         "vscode": "code",
     }
 
+_APP_SUFFIXES = {".lnk"}
+_DISCOVERED: dict[str, str] | None = None
+
+
+def _start_menu_dirs() -> list[Path]:
+    if sys.platform.startswith("win"):
+        roots = (
+            Path(os.environ.get("APPDATA", ""))
+            / "Microsoft/Windows/Start Menu/Programs",
+            Path(os.environ.get("ProgramData", ""))
+            / "Microsoft/Windows/Start Menu/Programs",
+        )
+    else:
+        roots = ()
+    return [root for root in roots if root.is_dir()]
+
+
+def _scan_start_menu(roots: list[Path]) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for root in roots:
+        for dirpath, _dirnames, filenames in os.walk(
+            root, onerror=lambda _error: None
+        ):
+            for filename in filenames:
+                path = Path(dirpath) / filename
+                if path.suffix.lower() not in _APP_SUFFIXES:
+                    continue
+                name = path.stem.strip().lower()
+                if name and name not in found:
+                    found[name] = str(path)
+    return found
+
+
+def installed_apps() -> dict[str, str]:
+    global _DISCOVERED
+    if _DISCOVERED is None:
+        _DISCOVERED = _scan_start_menu(_start_menu_dirs())
+    return {**APPS, **_DISCOVERED}
+
+
 CATEGORIES = {
     "Images": {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"},
     "Documents": {
@@ -248,16 +288,22 @@ def _downloads_dir() -> Path:
 
 def resolve_app(name: str) -> str:
     cleaned = name.strip().lower()
-    match = process.extractOne(cleaned, list(APPS), scorer=fuzz.WRatio, score_cutoff=85)
+    apps = installed_apps()
+    if cleaned in apps:
+        return cleaned
+    match = process.extractOne(cleaned, list(apps), scorer=fuzz.WRatio, score_cutoff=85)
     if not match:
         raise SafetyError(
-            f"I don't know the app '{name}'. Known apps: {', '.join(sorted(APPS))}."
+            f"I couldn't find an app called '{name}'. "
+            "Try 'open' followed by the name shown in the Start Menu."
         )
     return match[0]
 
 
 def _launch(name: str) -> None:
-    executable = APPS[name]
+    executable = installed_apps().get(name)
+    if executable is None:
+        raise SafetyError(f"{name} is not installed or not on PATH.")
     try:
         if sys.platform.startswith("win"):
             os.startfile(executable)
@@ -711,7 +757,7 @@ def list_running(slots: dict[str, Any] | None = None) -> str:
 
 
 HELP_TEXT = """I can:
-- Open known apps: "open discord"
+- Open any installed app: "open discord" or "open visual studio code"
 - Show system info: "system info"
 - List processes: "list running processes"
 - Find files: "find file report"

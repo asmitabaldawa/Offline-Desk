@@ -41,8 +41,9 @@ The first launch trains the intent model if it is missing. Run tests with
 - Local intent classification and reviewed assistant actions.
 - Expense logging and categorization, notes and search, timers, and system info.
 - File organization with preview, confirmation, and undo.
-- Safety controls: fixed app allow-list, no shell commands or file deletion,
-  and an append-only audit log.
+- Safety controls: no shell commands or file deletion, and an append-only
+  audit log. App launching uses entries scanned from the Start Menu plus a
+  small fallback list.
 
 Example commands: `open discord`, `spent 12.50 on coffee`, `note buy milk`,
 `organize downloads`. File-moving actions require confirmation; Safe mode

@@ -12,6 +12,7 @@ def isolated_storage(tmp_path, monkeypatch):
     monkeypatch.setattr(actions, "DATA_DIR", data)
     monkeypatch.setattr(actions, "DB_PATH", data / "app.db")
     monkeypatch.setattr(actions, "JOURNAL_PATH", data / "last_organize.json")
+    monkeypatch.setattr(actions, "_DISCOVERED", {})
     actions.MESSAGES.clear()
     actions._TIMERS.clear()
     yield

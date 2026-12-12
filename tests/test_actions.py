@@ -18,6 +18,15 @@ def test_open_unknown_app_does_not_launch():
         actions.open_app({"app": "definitely not an app"})
 
 
+def test_resolve_app_uses_scanned_start_menu(tmp_path, monkeypatch):
+    (tmp_path / "Fake App.lnk").write_text("", encoding="utf-8")
+    monkeypatch.setattr(actions, "_start_menu_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(actions, "_DISCOVERED", None)
+
+    assert actions.resolve_app("fake app") == "fake app"
+    assert actions.resolve_app("fake ap") == "fake app"
+
+
 def test_find_files_query_too_short():
     with pytest.raises(SafetyError):
         actions.find_files("ab")
