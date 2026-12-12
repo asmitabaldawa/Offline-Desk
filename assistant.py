@@ -14,6 +14,7 @@ class Response:
     needs_confirm: bool = False
     preview_text: str = ""
     pending: tuple[str, dict[str, Any]] | None = None
+    intent: str = ""
 
 
 class Assistant:
@@ -120,9 +121,12 @@ class Assistant:
             result = actions.ACTIONS[intent](slots)
         except SafetyError as exc:
             audit(intent, slots, "refused", str(exc))
-            return Response(str(exc))
+            return Response(str(exc), intent=intent)
         except Exception as exc:
             audit(intent, slots, "error", f"{type(exc).__name__}: {exc}")
-            return Response("Something went wrong. The audit log has the details.")
+            return Response(
+                "Something went wrong. The audit log has the details.",
+                intent=intent,
+            )
         audit(intent, slots, "ok", result)
-        return Response(result)
+        return Response(result, intent=intent)

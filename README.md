@@ -202,25 +202,24 @@ binds to localhost, so do not expose it to an untrusted network.
 <details>
 <summary>Build and download the Docker image</summary>
 
-The manual `Project Test CI` workflow builds the Flask benchmark API image only
-after model benchmarks and tests pass. It exports the image as the
-`offline-assistant-benchmark-api-image` workflow artifact; it does not publish
-the image to a registry.
+The manual `Docker Build` workflow builds the project image and uploads it as
+the `offline-assistant-docker-image` workflow artifact; it does not publish the
+image to a registry.
 
-1. Open **Actions → Project Test CI**, choose **Run workflow**, and wait for
-   both jobs to finish.
+1. Open **Actions → Docker Build**, choose **Run workflow**, and wait for the
+   job to finish.
 2. Open the completed workflow run and download the
-   `offline-assistant-benchmark-api-image` artifact.
+   `offline-assistant-docker-image` artifact.
 3. Extract the downloaded ZIP, then load the Docker archive:
 
    ```bash
-   docker load --input offline-assistant-benchmark-api.tar.gz
+   docker load --input offline-assistant-image.tar.gz
    ```
 
 4. Run the API with a persistent Docker volume and a localhost-only port:
 
    ```bash
-   docker run --rm -p 127.0.0.1:5001:5001 -v benchmark-data:/data offline-assistant-benchmark-api:latest
+   docker run --rm -p 127.0.0.1:5001:5001 -v benchmark-data:/data offline-assistant:latest
    ```
 
    The API is then available at <http://127.0.0.1:5001/api/benchmarks>. The
@@ -235,11 +234,9 @@ the image to a registry.
 The `Project Test CI` workflow at `.github/workflows/pytest.yml` is manually
 triggered only from the GitHub Actions tab. It installs dependencies, runs the
 intent benchmark without MLflow tracking, checks the minimum accuracy threshold,
-and runs the test suite. After those checks pass, a separate job builds the
-`offline-assistant-benchmark-api:latest` Docker image, exports it as a
-compressed archive, and uploads the
-`offline-assistant-benchmark-api-image` artifact to that workflow run. The
-image is not pushed to a registry.
+and runs the test suite. The separate `Docker Build` workflow is also manually
+triggered and uploads the project image as an artifact; neither workflow
+publishes to a registry.
 
 </details>
 

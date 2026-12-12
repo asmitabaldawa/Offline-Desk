@@ -40,6 +40,12 @@ def _append(text: str) -> None:
     dpg.set_value("chat_text", "\n\n".join(_CHAT))
 
 
+def _drop_last_user_message() -> None:
+    if _CHAT and _CHAT[-1].startswith("You: "):
+        _CHAT.pop()
+        dpg.set_value("chat_text", "\n\n".join(_CHAT))
+
+
 def _status(text: str) -> None:
     dpg.set_value("status_text", text)
 
@@ -84,7 +90,16 @@ def _poll() -> None:
         except queue.Empty:
             break
         _BUSY = False
-        _append("Assistant: " + response.text)
+        if response.intent == "list_apps":
+            _drop_last_user_message()
+            _nav(None, None, "apps")
+            _refresh_apps()
+        elif response.intent == "list_todos":
+            _drop_last_user_message()
+            _nav(None, None, "todos")
+            _refresh_todos()
+        else:
+            _append("Assistant: " + response.text)
         if response.needs_confirm:
             dpg.set_value("confirm_text", response.preview_text)
             dpg.configure_item("confirm_window", show=True)
@@ -161,6 +176,10 @@ def _on_cancel(sender, app_data) -> None:
 def _toggle_safe(sender, app_data) -> None:
     _ASSISTANT.safe_mode = bool(app_data)
     _status("Safe mode on · file-moving actions blocked" if app_data else "Safe mode off")
+
+
+def _exit_app(sender=None, app_data=None) -> None:
+    dpg.stop_dearpygui()
 
 
 def _rescan_apps(sender=None, app_data=None) -> None:
@@ -539,6 +558,8 @@ def _build_ui() -> None:
                 default_value=False,
                 callback=_toggle_safe,
             )
+            dpg.add_spacer(width=24)
+            dpg.add_button(label="Exit", callback=_exit_app)
         dpg.add_separator()
         with dpg.group(horizontal=True, tag="body"):
             _sidebar("body")

@@ -115,4 +115,12 @@ def test_low_risk_path_writes_one_audit_record():
     assistant = Assistant(FakeClassifier("help"))
     response = assistant.handle("help")
     assert "I can:" in response.text
+    assert response.intent == "help"
     assert len(safety.read_audit(10)) == 1
+
+
+def test_list_intents_are_reported_for_tab_routing():
+    apps = Assistant(FakeClassifier("list_apps")).handle("show apps")
+    todos = Assistant(FakeClassifier("list_todos")).handle("show todos")
+    assert apps.intent == "list_apps"
+    assert todos.intent == "list_todos"
