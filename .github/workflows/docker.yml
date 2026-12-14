@@ -5,13 +5,16 @@ on:
 
 jobs:
   docker-build:
-    # ubuntu-slim has no Docker daemon, so the image must be built on a VM runner.
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Build image
         run: docker build -t offline-assistant:latest .
+      - name: Smoke test image
+        run: >-
+          docker run --rm offline-assistant:latest
+          python -c "import nlu, benchmarks, main, ui, actions, assistant, safety, tracking"
       - name: Export image
         run: docker save offline-assistant:latest | gzip -1 > offline-assistant-image.tar.gz
       - uses: actions/upload-artifact@v4

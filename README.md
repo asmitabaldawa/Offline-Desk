@@ -1,156 +1,117 @@
 # Offline Assistant
 
-A local desktop assistant powered by a character-level TensorFlow CNN. It can
-open installed apps, manage todos, search files, show system information, and
-organize Downloads with a preview and confirmation.
-
-The assistant runs locally. It does not need an LLM or network connection.
+A local desktop assistant built with DearPyGui and a character-level TensorFlow
+CNN. It opens apps, manages todos, sets timers, searches files, shows system
+information, and organizes Downloads with a preview and confirmation. No LLM or
+network connection is needed.
 
 ## Install and run
 
-Create and activate a virtual environment:
-
 ```bash
 python -m venv .venv
-```
-
-Windows PowerShell:
-
-```powershell
 .venv\Scripts\activate
-```
-
-macOS or Linux:
-
-```bash
-source .venv/bin/activate
-```
-
-Install dependencies and launch:
-
-```bash
 python -m pip install -r requirements.txt
 python main.py
 ```
 
-On first run, the app trains and saves its intent CNN. For tests and MLOps
-tools, install `requirements.txt`, then run `python -m pytest -q`.
+The first launch trains and saves the intent model in `models/`. It is reused
+while `nlu.py`'s intents stay unchanged. Run the tests with:
+
+```bash
+python -m pytest -q
+```
 
 ## Use the assistant
 
-The sidebar opens the Assistant, Apps, Todo list, Intent CNN, System, and
-Activity views. The Apps view lists Start Menu shortcuts; the CNN view shows
-training metrics, top predictions, and a retrain button.
-
-Try these commands:
+The sidebar has Home (chat), Apps, Todo, System, and Activity views. Safe mode
+is on by default and disables the file-moving actions.
 
 | Command | Result |
 |---|---|
+| `help` | List available commands |
 | `open chrome` | Launch an installed app |
-| `show apps` | Open the available apps list |
+| `show apps` | List apps it can open |
 | `todo buy milk` | Add a todo |
+| `show todos` | List todos |
 | `complete todo buy milk` | Complete a todo |
-| `show todos` | Open the todo list |
-| `find file report` | Search for a file |
-| `organize downloads` | Preview file moves |
+| `find file report` | Search files under your home folder |
+| `organize downloads` | Preview, then move Downloads into category folders |
+| `undo organize` | Restore the last organize run |
+| `system info` | CPU, RAM, disk, and battery |
+| `timer for 5 minutes` | Start a timer |
 
-File moves require confirmation. Safe mode blocks them. The assistant does not
-run shell commands or delete files.
+File-changing actions show a preview and need confirmation. The assistant never
+deletes or overwrites files or runs shell commands; each action is logged to
+`data/audit.jsonl`.
 
 ## MLOps
 
-The project demonstrates local model training and evaluation, MLflow experiment
-tracking, benchmark-result storage, and manual GitHub Actions workflows. It is a
-prototype, not a production deployment. Its generated benchmark data does not
-establish accuracy on real user commands.
+### Benchmark and track
 
-Install the optional MLOps and test tools before using the tutorials:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-### Train, benchmark, and track with MLflow
-
-Run the benchmark; it trains the CNN first if the saved model is missing or
-outdated:
+`benchmarks.py` trains the model first if it is missing or outdated, then
+reports accuracy, macro F1, and mean confidence:
 
 ```bash
 python benchmarks.py
+python benchmarks.py --epochs 12 --per-intent 300 --min-intent-accuracy 0.9
 ```
 
-Set training parameters or an accuracy gate:
-
-```bash
-python benchmarks.py --epochs 12 --per-intent 300
-python benchmarks.py --min-intent-accuracy 0.9
-```
-
-Runs log parameters, accuracy, macro F1, mean confidence, and training artifacts.
-Metadata is stored in `mlflow.db`; artifacts are in `mlruns/`. To compare runs,
-start the local MLflow UI:
+Runs are logged to `mlflow.db` and `mlruns/`. Compare them with:
 
 ```bash
 mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
-Open <http://127.0.0.1:5000> and select the `offline-assistant` experiment.
-Use `python benchmarks.py --no-tracking` to skip MLflow logging.
+Open <http://127.0.0.1:5000> and select the `offline-assistant` experiment. Use
+`--no-tracking` to skip MLflow.
 
-### Store results through the Flask API
+### Benchmark API
 
-The API stores submitted benchmark records in `data/benchmarks.db`. This is
-separate from MLflow and does not store model files.
+`benchmark_api.py` stores benchmark records in `data/benchmarks.db`:
 
-1. Start the API:
+```bash
+python benchmark_api.py
+python benchmarks.py --api-url http://127.0.0.1:5001
+```
 
-   ```bash
-   python benchmark_api.py
-   ```
+`POST /api/benchmarks` saves a record; `GET /api/benchmarks` lists recent ones
+(`?limit=1..100`). The API listens on localhost with no authentication, so do
+not expose it to an untrusted network.
 
-2. In another terminal, run the benchmark and submit its results:
+### CI and Docker
 
-   ```bash
-   python benchmarks.py --api-url http://127.0.0.1:5001
-   ```
+Both GitHub Actions workflows are started manually via **Actions → Run workflow**:
 
-3. View recent records at
-   <http://127.0.0.1:5001/api/benchmarks>. Add `?limit=100` to request up to
-   100 records.
+- **Project Test CI** runs the benchmark with a 0.8 accuracy gate, then pytest.
+- **Docker Build** builds an image of the whole project, smoke-tests its imports,
+  and uploads it as the `offline-assistant-docker-image` artifact. Nothing is
+  published to a registry.
 
-The API provides `POST /api/benchmarks` to validate and save results, and
-`GET /api/benchmarks` to list them. It binds to localhost and has no
-authentication; do not expose it to an untrusted network.
+Download the artifact, extract its ZIP, then load and start the benchmark API:
 
-### Run CI and download the Docker image
+```bash
+docker load --input offline-assistant-image.tar.gz
+docker run --rm -p 127.0.0.1:5001:5001 -v benchmark-data:/data offline-assistant:latest
+```
 
-Both GitHub Actions workflows are manual:
+Other entry points can be run by overriding the command:
 
-- **Project Test CI** runs the intent benchmark, checks its accuracy threshold,
-  and runs the test suite.
-- **Docker Build** builds the Flask benchmark API image and uploads it as the
-  `offline-assistant-docker-image` artifact. It does not publish to a registry.
+```bash
+docker run --rm -v assistant-models:/app/models \
+  offline-assistant:latest python benchmarks.py --no-tracking
+docker run --rm offline-assistant:latest python -m pytest -q
+```
 
-To download and run the API image:
-
-1. In GitHub, open **Actions → Docker Build → Run workflow**.
-2. Download the artifact from the completed run and extract its ZIP.
-3. Load the image and start the API:
-
-   ```bash
-   docker load --input offline-assistant-image.tar.gz
-   docker run --rm -p 127.0.0.1:5001:5001 -v benchmark-data:/data offline-assistant:latest
-   ```
-
-The API is then available at <http://127.0.0.1:5001/api/benchmarks>. The Docker
-image contains the API only, not the desktop application.
+The image contains the whole project, but the UI needs an X11 display, so
+`python main.py` is not usable from Docker Desktop on Windows or macOS.
 
 ## Local files
 
 | Path | Contents |
 |---|---|
-| `models/` | Trained CNN, labels, and training metrics |
-| `mlflow.db`, `mlruns/` | MLflow runs and artifacts |
-| `data/benchmarks.db` | Flask API benchmark records |
+| `models/` | Trained intent CNN, labels, and training metrics |
 | `data/app.db` | Todo list |
-| `data/audit.jsonl` | Local action audit log |
+| `data/audit.jsonl` | Action audit log |
+| `data/last_organize.json` | Undo journal for the last organize run |
+| `data/benchmarks.db` | Benchmark API records |
+| `mlflow.db`, `mlruns/` | MLflow runs and artifacts |
