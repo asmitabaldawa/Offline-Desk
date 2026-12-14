@@ -1,7 +1,8 @@
 name: Project Test CI
 
 on:
-  workflow_dispatch:
+  push:
+  pull_request:
 
 jobs:
   models-and-tests:
