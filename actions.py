@@ -572,7 +572,10 @@ def system_info(slots: dict[str, Any] | None = None) -> str:
         f"({memory.used / gigabyte:.1f} of {memory.total / gigabyte:.1f} GB)",
         f"Disk: {disk.percent:.0f}% used ({disk.free / gigabyte:.1f} GB free)",
     ]
-    battery = psutil.sensors_battery()
+    try:
+        battery = psutil.sensors_battery()
+    except OSError:
+        battery = None
     if battery is None:
         lines.append("Battery: not available")
     else:

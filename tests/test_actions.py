@@ -99,3 +99,13 @@ def test_system_info_is_readable():
     text = actions.system_info()
     assert "CPU:" in text and "RAM:" in text
     assert "Disk:" in text
+
+
+def test_system_info_handles_missing_battery_sensor(monkeypatch):
+    import psutil
+
+    def missing_sensor():
+        raise FileNotFoundError
+
+    monkeypatch.setattr(psutil, "sensors_battery", missing_sensor)
+    assert "Battery: not available" in actions.system_info()
