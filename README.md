@@ -34,7 +34,7 @@ python main.py
 ```
 
 On first run, the app trains and saves its intent CNN. For tests and MLOps
-tools, install `requirements-mlops.txt`, then run `python -m pytest -q`.
+tools, install `requirements.txt`, then run `python -m pytest -q`.
 
 ## Use the assistant
 
@@ -67,7 +67,7 @@ establish accuracy on real user commands.
 Install the optional MLOps and test tools before using the tutorials:
 
 ```bash
-python -m pip install -r requirements-mlops.txt
+python -m pip install -r requirements.txt
 ```
 
 ### Train, benchmark, and track with MLflow
