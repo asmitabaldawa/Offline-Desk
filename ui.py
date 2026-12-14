@@ -18,6 +18,12 @@ _QUEUE: queue.Queue[Response] = queue.Queue()
 _BUSY = False
 _CHAT: deque[str] = deque(maxlen=200)
 _PAGES = ("chat", "apps", "todos", "system", "activity")
+_TITLE = "OfflineDesk"
+# native decorations for wayland fix
+_CUSTOM_TITLEBAR = os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland"
+_DRAG: tuple[str, float, float, float, float] | None = None
+_MAXIMIZED = False
+_RESTORE: tuple[float, float, int, int] | None = None
 
 BG = (40, 40, 40, 255)
 BG1 = (60, 56, 54, 255)
@@ -274,6 +280,136 @@ def _refresh_audit(sender=None, app_data=None) -> None:
     dpg.set_value("audit_text", "\n".join(entries) if entries else "No activity yet.")
 
 
+def _hit(tag: str, x: float, y: float) -> bool:
+    state = dpg.get_item_state(tag)
+    if "rect_min" in state:
+        x0, y0 = state["rect_min"]
+        x1, y1 = state["rect_max"]
+    else:
+        x0, y0 = dpg.get_item_pos(tag)
+        width, height = state["rect_size"]
+        x1, y1 = x0 + width, y0 + height
+    return x0 <= x <= x1 and y0 <= y <= y1
+
+
+def _drag_tick() -> None:
+    global _DRAG
+    if not dpg.is_mouse_button_down(dpg.mvMouseButton_Left):
+        _DRAG = None
+        return
+    x, y = dpg.get_mouse_pos(local=False)
+    vx, vy = dpg.get_viewport_pos()
+    if _DRAG is None:
+        if _MAXIMIZED:
+            return
+        if _hit("titlebar", x, y) and not any(
+            _hit(tag, x, y) for tag in ("win_min", "win_max", "win_close")
+        ):
+            _DRAG = ("move", vx + x, vy + y, vx, vy)
+        elif (
+            x > dpg.get_viewport_client_width() - 16
+            and y > dpg.get_viewport_client_height() - 16
+        ):
+            _DRAG = (
+                "size", vx + x, vy + y,
+                dpg.get_viewport_width(), dpg.get_viewport_height(),
+            )
+        return
+    gx, gy = vx + x, vy + y
+    if abs(gx) > 1_000_000 or abs(gy) > 1_000_000:
+        return  # invalid sample after the window lost focus
+    kind, mx, my, first, second = _DRAG
+    if kind == "move":
+        dpg.set_viewport_pos([first + gx - mx, second + gy - my])
+        return
+    dpg.set_viewport_width(max(480, int(first + gx - mx)))
+    dpg.set_viewport_height(max(320, int(second + gy - my)))
+
+
+def _win_minimize(sender=None, app_data=None) -> None:
+    dpg.minimize_viewport()
+
+def _win_toggle_maximize(sender=None, app_data=None) -> None:
+    global _MAXIMIZED, _RESTORE
+    if _MAXIMIZED and _RESTORE is not None:
+        _MAXIMIZED = False
+        x, y, width, height = _RESTORE
+        dpg.set_viewport_pos([x, y])
+        dpg.set_viewport_width(width)
+        dpg.set_viewport_height(height)
+        return
+    x, y = dpg.get_viewport_pos()
+    _RESTORE = (x, y, dpg.get_viewport_width(), dpg.get_viewport_height())
+    _MAXIMIZED = True
+    dpg.maximize_viewport()
+
+
+def _taskbar_entry() -> None:
+    if not sys.platform.startswith("win"):
+        return
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    user32.GetWindowThreadProcessId.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)
+    ]
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
+    user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+        ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+
+    pid = os.getpid()
+    windows = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def visit(hwnd, _lparam):
+        owner = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        title = ctypes.create_unicode_buffer(64)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        if owner.value == pid and title.value == _TITLE:
+            windows.append(hwnd)
+        return True
+
+    user32.EnumWindows(visit, 0)
+    for hwnd in windows:
+        exstyle = user32.GetWindowLongW(hwnd, -20)
+        user32.SetWindowLongW(hwnd, -20, exstyle | 0x00040000)
+        user32.SetWindowPos(
+            hwnd, 0, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004
+        )
+
+
+def _titlebar() -> None:
+    with dpg.child_window(
+        tag="titlebar", width=-1, height=44, border=False, no_scrollbar=True
+    ):
+        with dpg.table(width=-1, header_row=False):
+            dpg.add_table_column(width_stretch=True)
+            dpg.add_table_column(width_fixed=True, init_width_or_weight=140)
+            with dpg.table_row():
+                dpg.add_text(_TITLE, tag="brand_text", color=ACCENT)
+                if _TITLE_FONT:
+                    dpg.bind_item_font("brand_text", _TITLE_FONT)
+                with dpg.group(horizontal=True):
+                    dpg.add_button(
+                        label="−", tag="win_min", width=36, small=True,
+                        callback=_win_minimize,
+                    )
+                    dpg.add_button(
+                        label="□", tag="win_max", width=36, small=True,
+                        callback=_win_toggle_maximize,
+                    )
+                    dpg.add_button(
+                        label="×", tag="win_close", width=36, small=True,
+                        callback=_exit_app,
+                    )
+
+
 def _ribbon() -> None:
     dpg.add_checkbox(
         label="Safe mode",
@@ -443,10 +579,13 @@ def _build_fonts() -> None:
 
 
 def _build_ui() -> None:
-    with dpg.window(tag="main_window", label="OfflineDesk", no_title_bar=True):
-        dpg.add_text("OfflineDesk", tag="brand_text", color=ACCENT)
-        if _TITLE_FONT:
-            dpg.bind_item_font("brand_text", _TITLE_FONT)
+    with dpg.window(tag="main_window", label=_TITLE, no_title_bar=True):
+        if _CUSTOM_TITLEBAR:
+            _titlebar()
+        else:
+            dpg.add_text(_TITLE, tag="brand_text", color=ACCENT)
+            if _TITLE_FONT:
+                dpg.bind_item_font("brand_text", _TITLE_FONT)
         with dpg.group(horizontal=True):
             _ribbon()
         dpg.add_separator()
@@ -502,9 +641,13 @@ def run(assistant) -> None:
     _build_fonts()
     _build_theme()
     _build_ui()
-    dpg.create_viewport(title="OfflineDesk", width=1100, height=780)
+    dpg.create_viewport(
+        title=_TITLE, width=1100, height=780, decorated=not _CUSTOM_TITLEBAR
+    )
     dpg.setup_dearpygui()
     dpg.show_viewport()
+    if _CUSTOM_TITLEBAR:
+        _taskbar_entry()
     dpg.set_primary_window("main_window", True)
     _refresh_apps()
     _refresh_todos()
@@ -515,4 +658,6 @@ def run(assistant) -> None:
     while dpg.is_dearpygui_running():
         _poll()
         dpg.render_dearpygui_frame()
+        if _CUSTOM_TITLEBAR and dpg.is_dearpygui_running():
+            _drag_tick()
     dpg.destroy_context()
