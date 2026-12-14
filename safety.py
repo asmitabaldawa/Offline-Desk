@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import math
-import re
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -120,7 +120,8 @@ def read_audit(n: int = 20) -> list[str]:
     if n <= 0 or not AUDIT_PATH.exists():
         return []
     try:
-        lines = AUDIT_PATH.read_text(encoding="utf-8").splitlines()[-n:]
+        with AUDIT_PATH.open(encoding="utf-8") as handle:
+            lines = list(deque(handle, maxlen=n))
     except OSError:
         return []
     entries = []

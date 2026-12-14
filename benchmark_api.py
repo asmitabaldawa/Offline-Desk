@@ -85,7 +85,7 @@ def create_app(database: str | Path | None = None) -> Flask:
         try:
             limit = int(request.args.get("limit", "50"))
         except ValueError:
-            return jsonify(error="limit must be between 1 and 100."), 400
+            limit = 0
         if not 1 <= limit <= 100:
             return jsonify(error="limit must be between 1 and 100."), 400
 

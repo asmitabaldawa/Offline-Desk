@@ -35,6 +35,6 @@ def log_run(
                 if Path(artifact).exists():
                     mlflow.log_artifact(str(artifact))
             return mlflow.active_run().info.run_id
-    except Exception as exc:  # Keep tracking optional.
+    except Exception as exc:
         print(f"MLflow logging skipped: {exc}")
         return None

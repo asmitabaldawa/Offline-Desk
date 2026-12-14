@@ -258,7 +258,7 @@ def generate_dataset(per_intent: int = 200, seed: int = 7) -> tuple[list[str], l
 
 def extract_slots(intent: str, text: str) -> dict[str, str]:
     for pattern in SLOT_RULES.get(intent, []):
-        match = pattern.search(text)
+        match = pattern.match(text)
         if match:
             return {key: value.strip() for key, value in match.groupdict().items() if value}
     return {}
@@ -378,13 +378,6 @@ class IntentModel:
         probabilities = self._probabilities(text)
         order = probabilities.argsort()[::-1][:k]
         return [(self.labels[int(index)], float(probabilities[index])) for index in order]
-
-
-def load_metrics() -> dict[str, float]:
-    try:
-        return json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
 
 
 def model_is_current() -> bool:

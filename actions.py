@@ -70,7 +70,6 @@ else:
         "vscode": "code",
     }
 
-_APP_SUFFIXES = {".lnk"}
 _SKIP_APP_WORDS = (
     "uninstall",
     "readme",
@@ -83,15 +82,16 @@ _DISCOVERED: dict[str, str] | None = None
 
 
 def _start_menu_dirs() -> list[Path]:
-    if sys.platform.startswith("win"):
-        roots = (
+    roots = (
+        (
             Path(os.environ.get("APPDATA", ""))
             / "Microsoft/Windows/Start Menu/Programs",
             Path(os.environ.get("ProgramData", ""))
             / "Microsoft/Windows/Start Menu/Programs",
         )
-    else:
-        roots = ()
+        if sys.platform.startswith("win")
+        else ()
+    )
     return [root for root in roots if root.is_dir()]
 
 
@@ -103,7 +103,7 @@ def _scan_start_menu(roots: list[Path]) -> dict[str, str]:
         ):
             for filename in filenames:
                 path = Path(dirpath) / filename
-                if path.suffix.lower() not in _APP_SUFFIXES:
+                if path.suffix.lower() != ".lnk":
                     continue
                 name = path.stem.strip().lower()
                 if name and name not in found and not any(
@@ -175,25 +175,20 @@ def _launch(name: str) -> None:
     try:
         if sys.platform.startswith("win"):
             os.startfile(executable)
+            return
+        path = shutil.which(executable)
+        if path:
+            command = [path]
         elif sys.platform == "darwin":
-            path = shutil.which(executable)
-            command = [path] if path else ["open", "-a", executable]
-            subprocess.Popen(
-                command,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            command = ["open", "-a", executable]
         else:
-            path = shutil.which(executable)
-            if not path:
-                raise SafetyError(f"{name} is not installed or not on PATH.")
-            subprocess.Popen(
-                [path],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            raise SafetyError(f"{name} is not installed or not on PATH.")
+        subprocess.Popen(
+            command,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
     except OSError as exc:
         raise SafetyError(f"Could not open {name}: {exc}") from exc
 
@@ -261,12 +256,15 @@ def _unique_path(path: Path) -> Path:
     return candidate
 
 
+CATEGORY_BY_SUFFIX = {
+    suffix: category
+    for category, suffixes in CATEGORIES.items()
+    for suffix in suffixes
+}
+
+
 def _category(filename: str) -> str:
-    suffix = Path(filename).suffix.lower()
-    for category, suffixes in CATEGORIES.items():
-        if suffix in suffixes:
-            return category
-    return "Other"
+    return CATEGORY_BY_SUFFIX.get(Path(filename).suffix.lower(), "Other")
 
 
 def _eligible(path: Path, now: float) -> bool:
@@ -300,8 +298,10 @@ def _build_plan(folder: Path | None = None) -> list[dict[str, Any]]:
     return plan
 
 
-def describe_organize(slots: dict[str, Any] | None = None) -> str:
-    plan = _build_plan()
+def describe_organize(
+    slots: dict[str, Any] | None = None, plan: list[dict[str, Any]] | None = None
+) -> str:
+    plan = _build_plan() if plan is None else plan
     if not plan:
         return "Nothing to organize in Downloads."
     lines = [f"Organize {len(plan)} file(s)?"]
@@ -379,8 +379,11 @@ def undo_pending() -> list[dict[str, str]]:
     return pending
 
 
-def undo_preview(slots: dict[str, Any] | None = None) -> str:
-    pending = undo_pending()
+def undo_preview(
+    slots: dict[str, Any] | None = None,
+    pending: list[dict[str, str]] | None = None,
+) -> str:
+    pending = undo_pending() if pending is None else pending
     if not pending:
         return "No files can be restored from the last organize run."
     return f"Restore {len(pending)} file(s) from the last organize run?"
@@ -447,14 +450,12 @@ def add_todo(slots: dict[str, Any]) -> str:
     return f"Added todo: {item}"
 
 
-def todos(include_done: bool = True) -> list[dict[str, Any]]:
-    query = "SELECT id, ts, text, done, done_ts FROM todos "
-    if not include_done:
-        query += "WHERE done = 0 "
-    query += "ORDER BY done, id"
+def todos() -> list[dict[str, Any]]:
     connection = _connect()
     try:
-        rows = connection.execute(query).fetchall()
+        rows = connection.execute(
+            "SELECT id, ts, text, done, done_ts FROM todos ORDER BY done, id"
+        ).fetchall()
     finally:
         connection.close()
     return [dict(row) for row in rows]

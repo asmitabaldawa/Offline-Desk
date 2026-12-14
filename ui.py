@@ -19,7 +19,6 @@ _BUSY = False
 _CHAT: deque[str] = deque(maxlen=200)
 _PAGES = ("chat", "apps", "todos", "system", "activity")
 _TITLE = "OfflineDesk"
-# native decorations for wayland fix
 _CUSTOM_TITLEBAR = os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland"
 _DRAG: tuple[str, float, float, float, float] | None = None
 _MAXIMIZED = False
@@ -75,12 +74,14 @@ def _start(kind: str, payload: str | None = None) -> None:
 
 def _poll() -> None:
     global _BUSY
+    updated = False
     while True:
         try:
             response = _QUEUE.get_nowait()
         except queue.Empty:
             break
         _BUSY = False
+        updated = True
         if response.intent == "list_apps":
             _drop_last_user_message()
             _nav(None, None, "apps")
@@ -88,7 +89,6 @@ def _poll() -> None:
         elif response.intent == "list_todos":
             _drop_last_user_message()
             _nav(None, None, "todos")
-            _refresh_todos()
         elif response.intent == "exit":
             _append("Assistant: " + response.text)
             dpg.stop_dearpygui()
@@ -97,6 +97,8 @@ def _poll() -> None:
         if response.needs_confirm:
             dpg.set_value("confirm_text", response.preview_text)
             dpg.configure_item("confirm_window", show=True)
+
+    if updated:
         _refresh_todos()
         _refresh_audit()
 
@@ -105,7 +107,7 @@ def _poll() -> None:
         dpg.configure_item("timer_notification", show=True)
 
 
-def _submit() -> None:
+def _submit(sender=None, app_data=None) -> None:
     if _BUSY:
         return
     text = dpg.get_value("command_input").strip()
@@ -121,14 +123,6 @@ def _send(text: str) -> None:
         return
     _append("You: " + text)
     _start("handle", text)
-
-
-def _on_enter(sender, app_data) -> None:
-    _submit()
-
-
-def _on_send(sender, app_data) -> None:
-    _submit()
 
 
 def _nav(sender, app_data, user_data) -> None:
@@ -164,10 +158,7 @@ def _rescan_apps(sender=None, app_data=None) -> None:
 
 
 def _refresh_apps(sender=None, app_data=None) -> None:
-    try:
-        query = dpg.get_value("app_filter").strip().lower()
-    except Exception:
-        query = ""
+    query = dpg.get_value("app_filter").strip().lower()
     apps = actions.installed_apps()
     names = sorted(name for name in apps if query in name)
     dpg.set_value("apps_count", f"{len(names)} of {len(apps)} apps")
@@ -317,7 +308,7 @@ def _drag_tick() -> None:
         return
     gx, gy = vx + x, vy + y
     if abs(gx) > 1_000_000 or abs(gy) > 1_000_000:
-        return  # invalid sample after the window lost focus
+        return
     kind, mx, my, first, second = _DRAG
     if kind == "move":
         dpg.set_viewport_pos([first + gx - mx, second + gy - my])
@@ -350,10 +341,10 @@ def _taskbar_entry() -> None:
     import ctypes
 
     user32 = ctypes.windll.user32
+    user32.FindWindowW.restype = ctypes.c_void_p
     user32.GetWindowThreadProcessId.argtypes = [
         ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)
     ]
-    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
     user32.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
     user32.GetWindowLongW.restype = ctypes.c_long
     user32.SetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_long]
@@ -361,27 +352,18 @@ def _taskbar_entry() -> None:
         ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
         ctypes.c_int, ctypes.c_int, ctypes.c_uint,
     ]
-
-    pid = os.getpid()
-    windows = []
-
-    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-    def visit(hwnd, _lparam):
-        owner = ctypes.c_ulong()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        title = ctypes.create_unicode_buffer(64)
-        user32.GetWindowTextW(hwnd, title, len(title))
-        if owner.value == pid and title.value == _TITLE:
-            windows.append(hwnd)
-        return True
-
-    user32.EnumWindows(visit, 0)
-    for hwnd in windows:
-        exstyle = user32.GetWindowLongW(hwnd, -20)
-        user32.SetWindowLongW(hwnd, -20, exstyle | 0x00040000)
-        user32.SetWindowPos(
-            hwnd, 0, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004
-        )
+    hwnd = user32.FindWindowW(None, _TITLE)
+    if not hwnd:
+        return
+    pid = ctypes.c_ulong()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value != os.getpid():
+        return
+    exstyle = user32.GetWindowLongW(hwnd, -20)
+    user32.SetWindowLongW(hwnd, -20, exstyle | 0x00040000)
+    user32.SetWindowPos(
+        hwnd, 0, 0, 0, 0, 0, 0x0020 | 0x0002 | 0x0001 | 0x0004
+    )
 
 
 def _titlebar() -> None:
@@ -444,9 +426,9 @@ def _chat_page(parent: str) -> None:
                 hint='Try "open chrome", "todo buy milk", or "show todos"',
                 width=-92,
                 on_enter=True,
-                callback=_on_enter,
+                callback=_submit,
             )
-            dpg.add_button(label="Send", callback=_on_send)
+            dpg.add_button(label="Send", callback=_submit)
 
 
 def _apps_page(parent: str) -> None:

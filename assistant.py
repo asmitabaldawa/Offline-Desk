@@ -13,7 +13,6 @@ class Response:
     text: str
     needs_confirm: bool = False
     preview_text: str = ""
-    pending: tuple[str, dict[str, Any]] | None = None
     intent: str = ""
 
 
@@ -69,17 +68,19 @@ class Assistant:
         if NEEDS_CONFIRM.get(risk, True):
             try:
                 if intent == "organize_downloads":
-                    if not actions._build_plan():
+                    plan = actions._build_plan()
+                    if not plan:
                         message = "Nothing to organize in Downloads."
                         audit(intent, slots, "ok", "nothing to organize")
                         return Response(message)
-                    preview = actions.describe_organize(slots)
+                    preview = actions.describe_organize(slots, plan)
                 elif intent == "undo_organize":
-                    if not actions.undo_pending():
+                    pending = actions.undo_pending()
+                    if not pending:
                         message = "No files can be restored from the last organize."
                         audit(intent, slots, "ok", "nothing to undo")
                         return Response(message)
-                    preview = actions.undo_preview(slots)
+                    preview = actions.undo_preview(slots, pending)
                 else:
                     preview = f"Run {intent}?"
             except SafetyError as exc:
@@ -90,12 +91,7 @@ class Assistant:
                 return Response("Something went wrong. The audit log has the details.")
             self.pending = (intent, slots)
             audit(intent, slots, "ok", "awaiting confirmation")
-            return Response(
-                preview,
-                needs_confirm=True,
-                preview_text=preview,
-                pending=self.pending,
-            )
+            return Response(preview, needs_confirm=True, preview_text=preview)
 
         return self._run(intent, slots)
 
