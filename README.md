@@ -66,7 +66,32 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
 Open <http://127.0.0.1:5000>, then select the `offline-assistant` experiment. Use
-`--no-tracking` to skip MLflow.
+`--no-tracking` to skip MLflow. Set `MLFLOW_TRACKING_URI` to use another tracking
+store. Runs carry provenance tags (git SHA, Python/TensorFlow/MLflow versions,
+platform, dataset SHA-256) and log per-epoch curves, per-class metrics, and a
+confusion matrix when MLflow and matplotlib are installed. The API record params
+carry the same provenance values.
+
+Benchmark accuracy is de-duplicated by default: benchmark texts that also appear
+in the training data are removed (use `--no-dedupe` to include them). The reported
+`benchmark_samples` and `benchmark_overlap_removed` show the effect.
+
+### Model selection
+
+`model_selection.py` trains several candidate configurations over multiple seeds,
+ranks them by mean validation macro-F1 only, and evaluates the winner once on a
+held-out benchmark with training/validation texts removed:
+
+```bash
+python model_selection.py --quick
+python model_selection.py
+```
+
+It writes the winning model in the usual `models/` paths plus
+`models/selection.json`, exits non-zero when held-out accuracy is below
+`--min-intent-accuracy` (default 0.80), and logs a `model-selection` parent run
+with one child run per candidate and seed. When the gate passes, the winning
+model is registered as `intent-cnn` with alias `champion` (MLflow is optional).
 
 ### Benchmark API
 
@@ -78,16 +103,32 @@ python benchmarks.py --api-url http://127.0.0.1:5001
 ```
 
 `POST /api/benchmarks` saves a record; `GET /api/benchmarks` lists recent ones
-(`?limit=1..100`). The API listens on localhost with no authentication, so do not
-expose it to an untrusted network.
+(`?limit=1..100`); `GET /api/benchmarks/best?metric=accuracy&model=...` returns
+the best record for a numeric metric. `GET /health` returns `{"status":"ok"}`.
+All errors return JSON, including 413 for bodies over 64 KB, and each request is
+logged as one JSON line. The API listens on localhost with no authentication, so
+do not expose it to an untrusted network.
+
+#### Using the API with Postman
+
+Import `postman/offline-desk-benchmark-api.postman_collection.json` and
+`postman/local.postman_environment.json` into Postman, select the **Offline Desk
+Local** environment, and start `python benchmark_api.py`. Run the collection
+from Postman or headless with Newman:
+
+```bash
+npx --yes newman@6.2.1 run postman/offline-desk-benchmark-api.postman_collection.json -e postman/local.postman_environment.json
+```
 
 ## CI and Docker
 
 - **Project Test CI** (`pytest.yml`) runs on every push and pull request: it runs
   the benchmark with a 0.8 accuracy gate, then `pytest`.
 - **Docker Build** (`docker.yml`) is started manually via **Actions → Run
-  workflow**. It builds an image, smoke-tests its imports, and uploads it as the
-  `offline-assistant-docker-image` artifact. Nothing is published to a registry.
+  workflow**. It builds the image, starts it with gunicorn as a non-root user,
+  waits for the `/health` healthcheck, runs the Postman collection with Newman,
+  and uploads the image as the `offline-assistant-docker-image` artifact. Nothing
+  is published to a registry.
 
 After downloading and extracting the artifact, load and run the benchmark API:
 
