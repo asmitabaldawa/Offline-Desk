@@ -6,17 +6,124 @@ on:
 jobs:
   docker-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Image metadata
+        id: meta
+        run: |
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
       - name: Build image
-        run: docker build -t offline-assistant:latest .
-      - name: Smoke test image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: |
+            offline-assistant:latest
+            offline-assistant:${{ steps.meta.outputs.short_sha }}
+          build-args: |
+            CREATED=${{ steps.meta.outputs.created }}
+            REVISION=${{ github.sha }}
+            SOURCE=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start container
+        run: docker run -d --name oa -p 127.0.0.1:5001:5001 offline-assistant:latest
+
+      - name: Wait for healthy container
+        run: |
+          for attempt in $(seq 1 60); do
+            status=$(docker inspect --format '{{.State.Health.Status}}' oa 2>/dev/null || echo starting)
+            echo "attempt ${attempt}: ${status}"
+            if [ "$status" = "healthy" ]; then
+              exit 0
+            fi
+            if [ "$status" = "unhealthy" ]; then
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Container did not become healthy"
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Smoke test API with Postman collection
         run: >-
-          docker run --rm offline-assistant:latest
-          python -c "import nlu, benchmarks, main, ui, actions, assistant, safety, tracking"
+          npx --yes newman@6.2.1 run
+          postman/offline-desk-benchmark-api.postman_collection.json
+          -e postman/local.postman_environment.json
+          --reporters cli,json
+          --reporter-json-export newman-report.json
+
+      - name: Dump container logs
+        if: always()
+        run: docker logs oa || true
+
+      - name: Stop and remove container
+        if: always()
+        run: docker rm -f oa || true
+
+      - name: Write job summary
+        if: always()
+        env:
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          REVISION: ${{ github.sha }}
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          import os
+          import subprocess
+
+          def image_size():
+              try:
+                  result = subprocess.run(
+                      ["docker", "image", "inspect", "offline-assistant:latest", "--format", "{{.Size}}"],
+                      capture_output=True, text=True, check=True,
+                  )
+                  size = int(result.stdout.strip())
+                  return f"{size / (1024 * 1024):.1f} MiB"
+              except Exception:
+                  return "not available"
+
+          try:
+              with open("newman-report.json", encoding="utf-8") as handle:
+                  stats = json.load(handle).get("run", {}).get("stats", {})
+              requests = stats.get("requests", {})
+              assertions = stats.get("assertions", {})
+              req_passed = requests.get("total", 0) - requests.get("failed", 0)
+              assert_passed = assertions.get("total", 0) - assertions.get("failed", 0)
+              newman_rows = [
+                  ("Newman requests", f"{req_passed} passed / {requests.get('failed', 0)} failed"),
+                  ("Newman assertions", f"{assert_passed} passed / {assertions.get('failed', 0)} failed"),
+              ]
+          except Exception:
+              newman_rows = [("Newman result", "not available")]
+
+          short_sha = os.environ.get("SHORT_SHA", "")
+          print("## Docker image")
+          print("")
+          print("| Item | Value |")
+          print("|---|---|")
+          print(f"| Image tags | `offline-assistant:latest`, `offline-assistant:{short_sha}` |")
+          print(f"| Image size | {image_size()} |")
+          print(f"| Short SHA | `{short_sha}` |")
+          print(f"| Full revision | `{os.environ.get('REVISION', '')}` |")
+          for label, value in newman_rows:
+              print(f"| {label} | {value} |")
+          PY
+
       - name: Export image
         run: docker save offline-assistant:latest | gzip -1 > offline-assistant-image.tar.gz
+
       - uses: actions/upload-artifact@v4
         with:
           name: offline-assistant-docker-image
