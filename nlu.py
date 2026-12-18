@@ -221,13 +221,18 @@ SLOT_RULES = {
 }
 
 
+NON_CHARS = re.compile(f"[^{re.escape(CHARS)}]")
+
+
 def normalize(text: str) -> str:
-    return "".join(char if char in CHARS else " " for char in text.lower())
+    return NON_CHARS.sub(" ", text.lower())
 
 
 def encode(text: str) -> list[int]:
-    ids = [CHAR_TO_ID.get(char, 0) for char in normalize(text)[:MAX_LEN]]
-    return ids + [0] * (MAX_LEN - len(ids))
+    ids = [CHAR_TO_ID[char] for char in normalize(text)[:MAX_LEN]]
+    if len(ids) < MAX_LEN:
+        ids.extend([0] * (MAX_LEN - len(ids)))
+    return ids
 
 
 def _fill(template: str, rng: random.Random) -> str:
@@ -513,7 +518,7 @@ class IntentModel:
             )
         from tensorflow import keras
 
-        model = keras.models.load_model(MODEL_PATH)
+        model = keras.models.load_model(MODEL_PATH, compile=False)
         labels = json.loads(LABELS_PATH.read_text(encoding="utf-8"))
         if labels != list(INTENT_TEMPLATES):
             raise FileNotFoundError(
@@ -525,9 +530,13 @@ class IntentModel:
     def _probabilities(self, text: str):
         import numpy as np
 
-        return self.model.predict(
-            np.asarray([encode(text)], dtype="int32"), verbose=0
-        )[0]
+        inputs = np.asarray([encode(text)], dtype="int32")
+        if callable(self.model):
+            try:
+                return np.asarray(self.model(inputs, training=False))[0]
+            except TypeError:
+                pass
+        return self.model.predict(inputs, verbose=0)[0]
 
     def predict(self, text: str) -> tuple[str, float]:
         probabilities = self._probabilities(text)
