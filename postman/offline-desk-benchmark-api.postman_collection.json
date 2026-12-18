@@ -1,0 +1,489 @@
+{
+  "info": {
+    "name": "Offline Desk Benchmark API",
+    "_postman_id": "b0f6f7a2-4a7d-4c1e-9d2b-1f6a6d5c8e21",
+    "description": "Contract and smoke checks for benchmark_api.py. Start the API on http://127.0.0.1:5001 and run with newman.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.test('response is JSON', function () {",
+          "  pm.expect(pm.response.headers.get('Content-Type') || '').to.include('application/json');",
+          "  pm.expect(function () { pm.response.json(); }).to.not.throw();",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "postedId", "value": "" },
+    { "key": "postedModel", "value": "" },
+    { "key": "expectedBestAccuracy", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "GET /health",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "pm.test('status ok', function () {",
+              "  pm.expect(pm.response.json()).to.deep.equal({ status: 'ok' });",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/health" }
+    },
+    {
+      "name": "POST /api/benchmarks valid",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 201', function () { pm.response.to.have.status(201); });",
+              "const body = pm.response.json();",
+              "pm.test('schema', function () {",
+              "  pm.expect(body).to.have.all.keys('id', 'model', 'metrics', 'params', 'created_at');",
+              "  pm.expect(body.id).to.be.a('number');",
+              "  pm.expect(body.model).to.eql('postman-intent-cnn');",
+              "  pm.expect(body.metrics).to.be.an('object');",
+              "  pm.expect(body.params).to.be.an('object');",
+              "  pm.expect(body.created_at).to.be.a('string');",
+              "});",
+              "pm.collectionVariables.set('postedId', body.id);",
+              "pm.collectionVariables.set('postedModel', body.model);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\"model\":\"postman-intent-cnn\",\"metrics\":{\"accuracy\":0.93,\"macro_f1\":0.92},\"params\":{\"seed\":7,\"source\":\"postman\"}}",
+          "options": { "raw": { "language": "json" } }
+        },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "GET /api/benchmarks?limit=5 contains posted record",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const body = pm.response.json();",
+              "pm.test('array with schema', function () {",
+              "  pm.expect(body).to.be.an('array');",
+              "  pm.expect(body.length).to.be.at.most(5);",
+              "  body.forEach(function (row) {",
+              "    pm.expect(row).to.have.all.keys('id', 'model', 'metrics', 'params', 'created_at');",
+              "  });",
+              "});",
+              "pm.test('newest record is the posted one', function () {",
+              "  const postedId = Number(pm.collectionVariables.get('postedId'));",
+              "  pm.expect(body.length).to.be.above(0);",
+              "  pm.expect(body[0].id).to.eql(postedId);",
+              "  pm.expect(body[0].model).to.eql(pm.collectionVariables.get('postedModel'));",
+              "  pm.expect(body.some(function (row) { return row.id === postedId; })).to.be.true;",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks?limit=5" }
+    },
+    {
+      "name": "GET /api/benchmarks?limit=100 baseline for best",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const body = pm.response.json();",
+              "pm.test('array', function () { pm.expect(body).to.be.an('array'); pm.expect(body.length).to.be.above(0); });",
+              "const values = body.filter(function (row) { return typeof row.metrics.accuracy === 'number'; }).map(function (row) { return row.metrics.accuracy; });",
+              "pm.test('has accuracy values', function () { pm.expect(values.length).to.be.above(0); });",
+              "pm.collectionVariables.set('expectedBestAccuracy', Math.max.apply(null, values));"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks?limit=100" }
+    },
+    {
+      "name": "GET /api/benchmarks/best?metric=accuracy",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const body = pm.response.json();",
+              "pm.test('schema', function () {",
+              "  pm.expect(body).to.have.all.keys('id', 'model', 'metrics', 'params', 'created_at');",
+              "  pm.expect(body.metrics.accuracy).to.be.a('number');",
+              "});",
+              "pm.test('highest accuracy', function () {",
+              "  pm.expect(body.metrics.accuracy).to.eql(Number(pm.collectionVariables.get('expectedBestAccuracy')));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks/best?metric=accuracy" }
+    },
+    {
+      "name": "GET /api/benchmarks/best filtered by model",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 200', function () { pm.response.to.have.status(200); });",
+              "const body = pm.response.json();",
+              "pm.test('filtered model', function () {",
+              "  pm.expect(body.model).to.eql(pm.collectionVariables.get('postedModel'));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks/best?metric=accuracy&model={{postedModel}}" }
+    },
+    {
+      "name": "POST empty model",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"\",\"metrics\":{\"accuracy\":0.5}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST model over 100 chars",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": ["pm.collectionVariables.set('longModel', 'x'.repeat(101));"]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"{{longModel}}\",\"metrics\":{\"accuracy\":0.5}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST empty metrics",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"m\",\"metrics\":{}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST more than 50 metrics",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const metrics = {};",
+              "for (let i = 0; i < 51; i++) { metrics['m' + i] = 0.5; }",
+              "pm.collectionVariables.set('tooManyMetricsBody', JSON.stringify({ model: 'm', metrics: metrics }));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{{tooManyMetricsBody}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST boolean metric",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"m\",\"metrics\":{\"accuracy\":true}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST non-finite metric NaN",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"m\",\"metrics\":{\"accuracy\":NaN}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST params not an object",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"m\",\"metrics\":{\"accuracy\":1},\"params\":[]}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST with text/plain content type",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () {",
+              "  pm.expect(pm.response.json().error).to.eql('Content-Type must be application/json.');",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "text/plain" }],
+        "body": { "mode": "raw", "raw": "{\"model\":\"m\",\"metrics\":{\"accuracy\":1}}" },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "POST body over 64 KB",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = { model: 'm', metrics: { accuracy: 1 }, params: { padding: 'x'.repeat(70 * 1024) } };",
+              "pm.collectionVariables.set('oversizeBody', JSON.stringify(body));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 413', function () { pm.response.to.have.status(413); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{{oversizeBody}}", "options": { "raw": { "language": "json" } } },
+        "url": "{{baseUrl}}/api/benchmarks"
+      }
+    },
+    {
+      "name": "GET limit=0",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks?limit=0" }
+    },
+    {
+      "name": "GET limit=101",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks?limit=101" }
+    },
+    {
+      "name": "GET limit=abc",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks?limit=abc" }
+    },
+    {
+      "name": "GET unknown path",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 404', function () { pm.response.to.have.status(404); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/unknown" }
+    },
+    {
+      "name": "DELETE /api/benchmarks",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 405', function () { pm.response.to.have.status(405); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "DELETE", "header": [], "url": "{{baseUrl}}/api/benchmarks" }
+    },
+    {
+      "name": "GET best metric empty",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status 400', function () { pm.response.to.have.status(400); });",
+              "pm.test('error message', function () { pm.expect(pm.response.json().error).to.be.a('string'); });"
+            ]
+          }
+        }
+      ],
+      "request": { "method": "GET", "header": [], "url": "{{baseUrl}}/api/benchmarks/best?metric=" }
+    }
+  ]
+}
